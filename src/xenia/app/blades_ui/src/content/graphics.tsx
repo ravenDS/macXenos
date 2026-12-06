@@ -59,6 +59,12 @@ const ANISOTROPY: Option[] = [
   { value: 5, label: "16x", short: "16x" }
 ];
 
+// hide_cursor: when the pointer hides over the game once the mouse is still.
+const HIDE_CURSOR: Option[] = [
+  { value: "off", get label() { return t("common.off"); } },
+  { value: "fullscreen", get label() { return t("graphics.hideCursor.fullScreen"); }, recommended: true },
+  { value: "on", get label() { return t("graphics.hideCursor.always"); } }
+];
 const WINDOW_SIZING: Option[] = [
   { value: "scaled", get label() { return t("graphics.gameSize"); }, get short() { return t("graphics.gameSize"); } },
   { value: "actual", get label() { return t("graphics.exactPixels"); }, get short() { return t("graphics.exact"); } },
@@ -337,6 +343,21 @@ export function graphics(state: NativeState): BladeDef {
           <p className="pref-group">{t("graphics.windowSize.heading")}</p>
           <Options name="window_guest_resolution_mode" title={t("graphics.windowSize")} options={WINDOW_SIZING} />
           <NextLaunchNote names={["window_guest_resolution_mode"]} />
+        </>
+      )
+    },
+    {
+      id: "hide-cursor",
+      label: t("graphics.hideCursor"),
+      glyph: "eye",
+      value: <Value name="hide_cursor" options={HIDE_CURSOR} />,
+      heading: t("graphics.hideCursor"),
+      detail: (
+        <>
+          <p>{t("graphics.hideCursor.detail")}</p>
+          <Options name="hide_cursor" title={t("graphics.hideCursor")} options={HIDE_CURSOR} />
+          <p className="pref-group">{t("graphics.hideCursor.after")}</p>
+          <TextField name="hide_cursor_seconds" title={t("graphics.hideCursor.after")} numeric />
         </>
       )
     }

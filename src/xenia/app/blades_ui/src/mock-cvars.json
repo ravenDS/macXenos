@@ -260,6 +260,24 @@
 "description": "macXenos window height",
 "changed": false
 },
+"hide_cursor": {
+"name": "hide_cursor",
+"category": "Display",
+"type": "string",
+"value": "fullscreen",
+"defaultValue": "fullscreen",
+"description": "Hide the mouse pointer over the game once the mouse has been still for hide_cursor_seconds. Moving the mouse shows it again.\n on = always.\n fullscreen = only while the window is in full screen.\n off = never.",
+"changed": false
+},
+"hide_cursor_seconds": {
+"name": "hide_cursor_seconds",
+"category": "Display",
+"type": "uint",
+"value": 3,
+"defaultValue": 3,
+"description": "With hide_cursor, how many seconds the mouse must be still before the pointer hides (1 to 3600).",
+"changed": false
+},
 "window_guest_resolution_mode": {
 "name": "window_guest_resolution_mode",
 "category": "UI",

@@ -9,15 +9,32 @@
 
 #include "xenia/ui/window_mac.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include "xenia/base/cvar.h"
+#include "xenia/base/logging.h"
+#include "xenia/base/utf8.h"
 #include "xenia/ui/surface_mac.h"
 #include "xenia/ui/ui_event.h"
 #include "xenia/ui/updater_mac.h"
 #include "xenia/ui/virtual_key.h"
+
+DEFINE_string(hide_cursor, "fullscreen",
+              "Hide the mouse pointer over the game once the mouse has been "
+              "still for hide_cursor_seconds. Moving the mouse shows it "
+              "again.\n"
+              " on = always.\n"
+              " fullscreen = only while the window is in full screen.\n"
+              " off = never.",
+              "Display");
+DEFINE_uint32(hide_cursor_seconds, 3,
+              "With hide_cursor, how many seconds the mouse must be still "
+              "before the pointer hides (1 to 3600).",
+              "Display");
 
 // Shows the standard macOS About panel. The app icon and version come from the
 // bundle's Info.plist automatically; the credits block carries clickable links
@@ -539,6 +556,13 @@ void MacMenuItem::OnChildRemoved(MenuItem* generic_child_item) {}
 MacWindow::~MacWindow() {
   EnterDestructor();
   @autoreleasepool {
+    NSTimer* cursor_timer = (__bridge_transfer NSTimer*)cursor_timer_;
+    cursor_timer_ = nullptr;
+    [cursor_timer invalidate];
+    if (cursor_auto_hidden_) {
+      cursor_auto_hidden_ = false;
+      [NSCursor setHiddenUntilMouseMoves:NO];
+    }
     NSWindow* window = (__bridge_transfer NSWindow*)window_;
     window_ = nullptr;
     XeniaWindowDelegate* delegate =
@@ -639,6 +663,22 @@ bool MacWindow::OpenImpl() {
     metal_view_ = (__bridge void*)view;
     container_view_ = (__bridge void*)container;
     delegate_ = (__bridge_retained void*)delegate;
+
+    // hide_cursor. Polled rather than driven by mouse events, so event
+    // delivery to the game view and the Preferences overlay is untouched. The
+    // timer only runs in the default run loop mode, so not while a menu is
+    // open or the window is being resized.
+    cursor_last_activity_ = std::chrono::steady_clock::now();
+    NSTimer* cursor_timer =
+        [NSTimer timerWithTimeInterval:0.25
+                               repeats:YES
+                                 block:^(NSTimer* timer) {
+                                   this->UpdateCursorAutoHide();
+                                 }];
+    cursor_timer.tolerance = 0.05;
+    [[NSRunLoop mainRunLoop] addTimer:cursor_timer
+                              forMode:NSDefaultRunLoopMode];
+    cursor_timer_ = (__bridge_retained void*)cursor_timer;
 
     UpdateSizeFromView();
     OnSurfaceChanged(true);
@@ -959,12 +999,127 @@ void MacWindow::HandleMouseEvent(void* ns_event, int button, int action) {
   }
 }
 
+namespace {
+enum class CursorAutoHideMode { kOff, kFullscreen, kOn };
+
+// hide_cursor, read on every tick so a change applies at once. "true" and
+// "false" are taken for on and off; anything else is warned about once and
+// treated as the default, fullscreen.
+CursorAutoHideMode GetCursorAutoHideMode() {
+  const std::string_view mode = cvars::hide_cursor;
+  if (xe::utf8::equal_case(mode, "fullscreen")) {
+    return CursorAutoHideMode::kFullscreen;
+  }
+  if (xe::utf8::equal_case(mode, "on") || xe::utf8::equal_case(mode, "true")) {
+    return CursorAutoHideMode::kOn;
+  }
+  if (xe::utf8::equal_case(mode, "off") ||
+      xe::utf8::equal_case(mode, "false")) {
+    return CursorAutoHideMode::kOff;
+  }
+  static bool warned = false;
+  if (!warned) {
+    warned = true;
+    XELOGW(
+        "hide_cursor: unknown value '{}', expected on, fullscreen or off; "
+        "using fullscreen",
+        mode);
+  }
+  return CursorAutoHideMode::kFullscreen;
+}
+}  // namespace
+
+bool MacWindow::CursorAutoHideApplies(double mouse_x, double mouse_y) const {
+  NSWindow* window = (__bridge NSWindow*)window_;
+  NSView* game_view = (__bridge NSView*)metal_view_;
+  NSView* container = (__bridge NSView*)container_view_;
+  if (!window || !game_view || !container) {
+    return false;
+  }
+  switch (GetCursorAutoHideMode()) {
+    case CursorAutoHideMode::kOff:
+      return false;
+    case CursorAutoHideMode::kFullscreen:
+      if (([window styleMask] & NSWindowStyleMaskFullScreen) == 0) {
+        return false;
+      }
+      break;
+    case CursorAutoHideMode::kOn:
+      break;
+  }
+  if (![NSApp isActive] || ![window isKeyWindow] || ![window isVisible] ||
+      [NSApp modalWindow] != nil) {
+    return false;
+  }
+  // The pointer must be over this window, not over another window or the
+  // menu bar in front of it...
+  const NSPoint mouse = NSMakePoint(CGFloat(mouse_x), CGFloat(mouse_y));
+  if ([NSWindow windowNumberAtPoint:mouse belowWindowWithWindowNumber:0] !=
+      [window windowNumber]) {
+    return false;
+  }
+  // ...and over the game view itself: not the title bar, and not the
+  // Preferences overlay or anything else shown above the game.
+  const NSPoint in_window = [window convertPointFromScreen:mouse];
+  NSView* frame_view = [container superview];
+  const NSPoint in_frame =
+      frame_view ? [frame_view convertPoint:in_window fromView:nil] : in_window;
+  return [container hitTest:in_frame] == game_view;
+}
+
+void MacWindow::UpdateCursorAutoHide() {
+  const auto now = std::chrono::steady_clock::now();
+  const NSPoint mouse = [NSEvent mouseLocation];
+  const bool moved = !cursor_position_known_ ||
+                     double(mouse.x) != cursor_last_x_ ||
+                     double(mouse.y) != cursor_last_y_;
+  if (moved) {
+    cursor_position_known_ = true;
+    cursor_last_x_ = double(mouse.x);
+    cursor_last_y_ = double(mouse.y);
+    // AppKit has shown the pointer again by itself.
+    cursor_auto_hidden_ = false;
+  }
+  // Holding a button (dragging, or a click in progress) is using the mouse too.
+  if (moved || [NSEvent pressedMouseButtons] != 0) {
+    cursor_last_activity_ = now;
+  }
+
+  if (!CursorAutoHideApplies(mouse.x, mouse.y)) {
+    // Show a pointer this window hid once it no longer should be hidden: the
+    // setting turned off, full screen left, the overlay opened, another
+    // window in front.
+    if (cursor_auto_hidden_) {
+      cursor_auto_hidden_ = false;
+      [NSCursor setHiddenUntilMouseMoves:NO];
+    }
+    return;
+  }
+  if (cursor_auto_hidden_) {
+    return;
+  }
+  const uint32_t seconds =
+      std::clamp(uint32_t(cvars::hide_cursor_seconds), uint32_t(1),
+                 uint32_t(3600));
+  if (now - cursor_last_activity_ >= std::chrono::seconds(seconds)) {
+    // Hidden until the mouse moves: AppKit shows it again on any movement,
+    // so the pointer can't stay hidden by mistake.
+    [NSCursor setHiddenUntilMouseMoves:YES];
+    cursor_auto_hidden_ = true;
+  }
+}
+
 void MacWindow::HandleNativeClose() {
   // For the single-window emulator, closing the window ends the app.
   app_context().QuitFromUIThread();
 }
 
 void MacWindow::HandleFocus(bool has_focus) {
+  // Coming back to the window counts as using the mouse, so the pointer isn't
+  // hidden the moment the window is active again.
+  if (has_focus) {
+    cursor_last_activity_ = std::chrono::steady_clock::now();
+  }
   WindowDestructionReceiver destruction_receiver(this);
   OnFocusUpdate(has_focus, destruction_receiver);
 }

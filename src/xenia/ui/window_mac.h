@@ -11,6 +11,7 @@
 #define XENIA_UI_WINDOW_MAC_H_
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -99,6 +100,16 @@ class MacWindow : public Window {
   // Updates the Window's actual size from the native view's backing pixels.
   void UpdateSizeFromView();
 
+  // hide_cursor: hides the pointer over the game once the mouse has been still
+  // for a while. Polled by cursor_timer_; AppKit shows the pointer again as
+  // soon as the mouse moves.
+  void UpdateCursorAutoHide();
+  // Whether the pointer may be hidden now: hide_cursor allows it (on, or
+  // fullscreen while in full screen), this window is the active one, and the
+  // pointer is over the game view itself (not the title bar, another window or
+  // the Preferences overlay). |mouse| is in screen coordinates.
+  bool CursorAutoHideApplies(double mouse_x, double mouse_y) const;
+
   // Coalesces paint requests: at most one paint is queued on the main dispatch
   // queue at a time (see RequestPaintImpl). Atomic because RequestPaint may be
   // called from non-UI threads.
@@ -115,6 +126,15 @@ class MacWindow : public Window {
   void* container_view_ = nullptr;  // NSView*, the window's content view
   std::function<void()> settings_handler_;
   void* delegate_ = nullptr;   // XeniaWindowDelegate*
+
+  // hide_cursor state (see UpdateCursorAutoHide).
+  void* cursor_timer_ = nullptr;  // NSTimer*, retained
+  std::chrono::steady_clock::time_point cursor_last_activity_;
+  double cursor_last_x_ = 0.0;
+  double cursor_last_y_ = 0.0;
+  bool cursor_position_known_ = false;
+  // Whether this window hid the pointer and the mouse hasn't moved since.
+  bool cursor_auto_hidden_ = false;
 };
 
 // Native macOS menu backing. Mirrors Win32MenuItem / GTKMenuItem: each node
