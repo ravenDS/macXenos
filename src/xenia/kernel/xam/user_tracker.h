@@ -11,6 +11,8 @@
 #define XENIA_KERNEL_XAM_USER_TRACKER_H_
 
 #include <chrono>
+#include <filesystem>
+#include <optional>
 #include <set>
 #include <span>
 
@@ -59,6 +61,30 @@ class UserTracker {
   // User related methods
   bool UnlockAchievement(uint64_t xuid, uint32_t achievement_id);
   void RefreshTitleSummary(uint64_t xuid, uint32_t title_id);
+
+  // The achievement editor (the settings page's Profiles blade). Nothing here
+  // is locked against a running title's own unlocks, so the app only calls
+  // SetAchievementsUnlocked and ExportAchievementImages with no title open.
+  //
+  // Locks or unlocks achievements of a title the signed-in profile |xuid|
+  // has played. |unlock_time| (a FILETIME) is the date an unlock records, 0
+  // for now; unlocking one already unlocked gives it that date. Updates the
+  // title's summary in the profile and the gamercard counts as a game's own
+  // unlock does, then writes both GPDs. How many achievements changed, or
+  // nullopt without that profile or title.
+  std::optional<uint32_t> SetAchievementsUnlocked(
+      uint64_t xuid, uint32_t title_id,
+      std::span<const uint32_t> achievement_ids, bool unlocked,
+      uint64_t unlock_time);
+  // Copies the achievement images a title's GPD holds (those of achievements
+  // unlocked in game) into the image cache, where they're not yet.
+  void ExportAchievementImages(uint64_t xuid, uint32_t title_id) const;
+  // Where an achievement image is cached on the host:
+  // <storage root>/title_icons/achievements/<TITLE ID>/<IMAGE ID>.png, which
+  // the settings page reaches as /title-icons/achievements/.... Empty without
+  // a storage root.
+  static std::filesystem::path AchievementImagePath(uint32_t title_id,
+                                                    uint32_t image_id);
 
   // Context
   void UpdateContext(uint64_t xuid, uint32_t id, uint32_t value);
@@ -114,6 +140,10 @@ class UserTracker {
   void UpdateTitleGpdFile();
   void UpdateProfileGpd();
   void UpdateMissingAchievemntsIcons();
+  // Saves every achievement image of the running title's SPA (locked or
+  // not) into the cache, so the editor can show locked ones and give an
+  // unlock its image without the game.
+  void CacheAchievementImages() const;
 
   void FlushUserData(const uint64_t xuid);
 

@@ -931,6 +931,146 @@ void BladesModel::WriteProfiles(StateWriter& w) {
   w.EndArray();
 }
 
+// --- Achievement editor ------------------------------------------------------
+
+namespace {
+// FILETIME (100 ns since 1601) and the page's Unix milliseconds.
+constexpr uint64_t kUnixEpochFileTime = 116444736000000000ull;
+
+// A GPD's text: UTF-16 that can end in padding NULs.
+std::string GpdText(const std::u16string& text) {
+  std::u16string trimmed = text;
+  trimmed.erase(std::remove(trimmed.begin(), trimmed.end(), u'\0'),
+                trimmed.end());
+  return xe::to_utf8(trimmed);
+}
+}  // namespace
+
+void BladesModel::WriteAchievementEditor(StateWriter& w) {
+  Emulator* emulator = window_.emulator();
+  kernel::KernelState* kernel = emulator ? emulator->kernel_state() : nullptr;
+  w.Key("achievementEditor");
+  if (!achievements_xuid_ || !kernel) {
+    w.Null();
+    return;
+  }
+  auto* tracker = kernel->xam_state()->user_tracker();
+  // Only a signed-in profile has its games' data loaded.
+  const bool signed_in =
+      kernel->xam_state()->GetUserProfile(achievements_xuid_) != nullptr;
+  w.StartObject();
+  w.Key("xuid");
+  w.String(fmt::format("{:016X}", achievements_xuid_).c_str());
+  w.Key("signedIn");
+  w.Bool(signed_in);
+  // Changes wait until no game runs: nothing guards a profile's data against
+  // the game's own unlocks.
+  w.Key("editable");
+  w.Bool(signed_in && !emulator->is_title_open());
+
+  w.Key("titles");
+  w.StartArray();
+  if (signed_in) {
+    for (const auto& title : tracker->GetPlayedTitles(achievements_xuid_)) {
+      // Its icon from the profile, for a game no longer in the game folders.
+      window_.SaveTitleIcon(title.id, title.icon);
+      std::error_code ec;
+      const bool has_icon =
+          std::filesystem::exists(window_.TitleIconPath(title.id), ec);
+      w.StartObject();
+      w.Key("id");
+      w.String(fmt::format("{:08X}", title.id).c_str());
+      w.Key("name");
+      w.String(GpdText(title.title_name).c_str());
+      w.Key("icon");
+      w.String(has_icon
+                   ? fmt::format("/title-icons/{:08X}.png", title.id).c_str()
+                   : "");
+      w.Key("unlocked");
+      w.Uint(title.unlocked_achievements_count);
+      w.Key("total");
+      w.Uint(title.achievements_count);
+      w.Key("score");
+      w.Uint(title.title_earned_gamerscore);
+      w.Key("maxScore");
+      w.Uint(title.gamerscore_amount);
+      w.EndObject();
+    }
+  }
+  w.EndArray();
+
+  // The game opened in the editor, with its achievements.
+  w.Key("title");
+  const auto info =
+      signed_in && achievements_title_
+          ? tracker->GetUserTitleInfo(achievements_xuid_, achievements_title_)
+          : std::nullopt;
+  if (!info) {
+    w.Null();
+  } else {
+    w.StartObject();
+    w.Key("id");
+    w.String(fmt::format("{:08X}", achievements_title_).c_str());
+    w.Key("name");
+    w.String(GpdText(info->title_name).c_str());
+    w.Key("achievements");
+    w.StartArray();
+    for (const auto& achievement : tracker->GetUserTitleAchievements(
+             achievements_xuid_, achievements_title_)) {
+      // A truncated entry (GetAchievementEntry) reads as nothing at all.
+      if (!achievement.achievement_id && achievement.achievement_name.empty()) {
+        continue;
+      }
+      const uint64_t filetime =
+          (uint64_t(achievement.unlock_time.high_part) << 32) |
+          uint32_t(achievement.unlock_time.low_part);
+      const bool unlocked = achievement.IsUnlocked();
+      const std::filesystem::path image =
+          kernel::xam::UserTracker::AchievementImagePath(achievements_title_,
+                                                         achievement.image_id);
+      std::error_code ec;
+      const bool has_image =
+          !image.empty() && std::filesystem::exists(image, ec);
+      w.StartObject();
+      w.Key("id");
+      w.Uint(achievement.achievement_id);
+      w.Key("name");
+      w.String(GpdText(achievement.achievement_name).c_str());
+      w.Key("description");
+      w.String(GpdText(achievement.unlocked_description).c_str());
+      w.Key("lockedDescription");
+      w.String(GpdText(achievement.locked_description).c_str());
+      w.Key("gamerscore");
+      w.Uint(achievement.gamerscore);
+      w.Key("unlocked");
+      w.Bool(unlocked);
+      w.Key("online");
+      w.Bool(achievement.IsUnlockedOnline());
+      // When it was unlocked, in Unix milliseconds; 0 when unknown.
+      w.Key("time");
+      w.Uint64(unlocked && achievement.unlock_time.is_valid()
+                   ? (filetime - kUnixEpochFileTime) / 10000
+                   : 0);
+      // Hidden until unlocked: the game shows neither its name nor its
+      // description while it's locked.
+      w.Key("secret");
+      w.Bool(!(achievement.flags &
+               static_cast<uint32_t>(
+                   kernel::xam::AchievementFlags::kShowUnachieved)));
+      w.Key("image");
+      w.String(has_image
+                   ? fmt::format("/title-icons/achievements/{:08X}/{:08X}.png",
+                                 achievements_title_, achievement.image_id)
+                         .c_str()
+                   : "");
+      w.EndObject();
+    }
+    w.EndArray();
+    w.EndObject();
+  }
+  w.EndObject();
+}
+
 // --- Gamer pictures ------------------------------------------------------------
 
 std::filesystem::path BladesModel::ProfileFolder(uint64_t xuid) {
@@ -1184,6 +1324,7 @@ std::string BladesModel::BuildStateJson() {
   WriteTitles(w, CollectPlayedTitles());
   WriteMusicPlayer(w);
   WriteProfiles(w);
+  WriteAchievementEditor(w);
   WriteApp(w);
   w.EndObject();
   last_controllers_ = ControllersFingerprint();
@@ -1448,6 +1589,73 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
                  message["value"].IsNumber()) {
         player->SetVolume(
             float(std::clamp(message["value"].GetDouble(), 0.0, 1.0)));
+      }
+    }
+    return Result::kPush;
+  }
+
+  // The achievement editor (Profiles blade).
+  if (op.rfind("achievements", 0) == 0) {
+    kernel::KernelState* kernel = emulator ? emulator->kernel_state() : nullptr;
+    kernel::xam::UserTracker* tracker =
+        kernel ? kernel->xam_state()->user_tracker() : nullptr;
+    if (!tracker) {
+      return Result::kPush;
+    }
+    const std::string xuid_text = string_member("xuid");
+    const uint64_t xuid =
+        xuid_text.empty() ? 0 : std::strtoull(xuid_text.c_str(), nullptr, 16);
+    const std::string title_text = string_member("titleId");
+    const uint32_t title_id =
+        title_text.empty()
+            ? 0
+            : uint32_t(std::strtoul(title_text.c_str(), nullptr, 16));
+    if (op == "achievementsOpen") {
+      achievements_xuid_ = xuid;
+      achievements_title_ = 0;
+    } else if (op == "achievementsClose") {
+      achievements_xuid_ = 0;
+      achievements_title_ = 0;
+    } else if (op == "achievementsTitle") {
+      achievements_title_ = title_id;
+      // Its images that only the profile holds (achievements unlocked in
+      // game), where the page reaches them. Read from the profile's data, so
+      // not while a game may be changing it.
+      if (title_id && achievements_xuid_ && !emulator->is_title_open()) {
+        tracker->ExportAchievementImages(achievements_xuid_, title_id);
+      }
+    } else if (op == "achievementsSet") {
+      if (emulator->is_title_open()) {
+        XELOGW("Blades: achievements can't change while a game runs");
+        return Result::kPush;
+      }
+      std::vector<uint32_t> ids;
+      if (message.HasMember("ids") && message["ids"].IsArray()) {
+        for (const auto& id : message["ids"].GetArray()) {
+          if (id.IsUint()) {
+            ids.push_back(id.GetUint());
+          }
+        }
+      }
+      const bool unlocked = message.HasMember("unlocked") &&
+                            message["unlocked"].IsBool() &&
+                            message["unlocked"].GetBool();
+      // The date an unlock records, in Unix milliseconds; none for now.
+      uint64_t filetime = 0;
+      if (message.HasMember("time") && message["time"].IsNumber()) {
+        const double ms = message["time"].GetDouble();
+        if (ms > 0) {
+          // Far past what a FILETIME holds is refused before it's converted.
+          filetime = ms < 1e14 ? uint64_t(ms) * 10000 + kUnixEpochFileTime : 0;
+          if (!filetime || !kernel::X_FILETIME(filetime).is_valid()) {
+            XELOGW("Blades: unlock date {} is out of range", ms);
+            return Result::kPush;
+          }
+        }
+      }
+      if (!ids.empty()) {
+        tracker->SetAchievementsUnlocked(xuid, title_id, ids, unlocked,
+                                         filetime);
       }
     }
     return Result::kPush;

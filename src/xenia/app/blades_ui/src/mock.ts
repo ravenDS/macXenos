@@ -1,6 +1,6 @@
 import cvars from "./mock-cvars.json";
 import { keptByResetAll } from "./content/advanced";
-import type { Cvar, CvarName, NativeMessage, NativeState } from "./native";
+import type { Achievement, AchievementEditor, Cvar, CvarName, NativeMessage, NativeState } from "./native";
 
 /* A stand-in for the app, for `npm run dev` in a browser. mock-cvars.json is
    every config setting with its source default (regenerate it from the
@@ -113,6 +113,7 @@ export function mockState(): NativeState {
       author: "squabbled",
       site: "DeckThemes"
     },
+    achievementEditor: null,
     profiles: [
       {
         xuid: "E030000012345678",
@@ -158,6 +159,127 @@ export function mockState(): NativeState {
     }))
   ];
   return state;
+}
+
+// --- The achievement editor's stand-in -------------------------------------------
+// A few games the first profile played, their achievements kept here so
+// changes last for the session. Gamer pictures stand in for achievement
+// art; one locked achievement has none yet, as one never seen in game.
+
+type MockGame = { id: string; name: string; icon: string; achievements: Achievement[] };
+
+const art = (name: string) => `/gamer-pictures/${name}.png`;
+const day = (iso: string) => new Date(iso).getTime();
+
+function achievement(
+  id: number,
+  name: string,
+  description: string,
+  gamerscore: number,
+  image: string,
+  options: Partial<Achievement> = {}
+): Achievement {
+  return {
+    id,
+    name,
+    description,
+    lockedDescription: description,
+    gamerscore,
+    unlocked: false,
+    online: false,
+    time: 0,
+    secret: false,
+    image,
+    ...options
+  };
+}
+
+const mockGames: Record<string, MockGame[]> = {
+  E030000012345678: [
+    {
+      id: "534507D6",
+      name: "Sonic Generations",
+      icon: "/macxenos-icon-dark.webp",
+      achievements: [
+        achievement(1, "Welcome to the Party", "Clear the first act of Green Hill.", 10, art("astronaut"), {
+          unlocked: true,
+          time: day("2026-09-30T20:14:00"),
+          online: true
+        }),
+        achievement(2, "Speed Demon", "Finish any act in under a minute.", 20, art("bengaltiger"), {
+          unlocked: true,
+          time: day("2026-10-02T21:40:00")
+        }),
+        achievement(3, "Ring Hoarder", "Hold 500 rings at once.", 30, art("8ball"), {
+          lockedDescription: "Collect a lot of rings."
+        }),
+        achievement(4, "Time Eater", "Defeat the final boss.", 50, art("castle"), {
+          secret: true,
+          lockedDescription: "Continue playing to unlock this secret achievement."
+        }),
+        achievement(5, "Classic Collector", "Find every red star ring in the classic acts.", 25, ""),
+        achievement(6, "Chilly Reception", "Clear City Escape without being hit.", 15, art("cactus")),
+        achievement(7, "Boost Master", "Boost for 30 seconds without stopping.", 10, art("boombox"), {
+          unlocked: true,
+          time: day("2026-10-05T18:02:00")
+        }),
+        achievement(8, "Rival Battle", "Beat Metal Sonic.", 20, art("alien"), {
+          secret: true,
+          lockedDescription: "Continue playing to unlock this secret achievement."
+        })
+      ]
+    },
+    {
+      id: "5454082B",
+      name: "Just Cause 2",
+      icon: "",
+      achievements: [
+        achievement(1, "Base Jumper", "Jump off the tallest building in Panau.", 10, art("balloonanimal"), {
+          unlocked: true,
+          time: day("2026-08-12T22:30:00")
+        }),
+        achievement(2, "Agency Man", "Complete every agency mission.", 50, art("bandito")),
+        achievement(3, "Chaos Theory", "Cause 1,000,000 chaos.", 40, art("bullet"))
+      ]
+    },
+    {
+      id: "4D5307E6",
+      name: "Halo 3",
+      icon: "",
+      achievements: [
+        achievement(1, "Landfall", "Complete the first mission on Normal or harder.", 10, art("bow"), {
+          unlocked: true,
+          time: day("2007-09-25T23:10:00"),
+          online: true
+        }),
+        achievement(2, "Lone Wolf", "Finish a campaign mission alone on Legendary.", 25, art("ancientwarrior"))
+      ]
+    },
+    // Played, but with no achievements: not offered.
+    { id: "4D5307D3", name: "Kinect Hub", icon: "", achievements: [] }
+  ]
+};
+
+function mockEditor(state: NativeState, xuid: string, titleId: string): AchievementEditor {
+  const profile = state.profiles.find((p) => p.xuid === xuid);
+  const signedIn = !!profile && profile.slot >= 0;
+  const games = signedIn ? mockGames[xuid] ?? [] : [];
+  const game = games.find((g) => g.id === titleId);
+  return {
+    xuid,
+    signedIn,
+    editable: signedIn && !state.titleOpen,
+    titles: games.map((g) => ({
+      id: g.id,
+      name: g.name,
+      icon: g.icon,
+      unlocked: g.achievements.filter((a) => a.unlocked).length,
+      total: g.achievements.length,
+      score: g.achievements.reduce((sum, a) => sum + (a.unlocked ? a.gamerscore : 0), 0),
+      maxScore: g.achievements.reduce((sum, a) => sum + a.gamerscore, 0)
+    })),
+    title: game ? { id: game.id, name: game.name, achievements: game.achievements.map((a) => ({ ...a })) } : null
+  };
 }
 
 export function mockApply(state: NativeState, message: NativeMessage): NativeState {
@@ -236,6 +358,28 @@ export function mockApply(state: NativeState, message: NativeMessage): NativeSta
           fields: state.console.fields.map((f) => (f.id === message.id ? { ...f, value: message.value } : f))
         }
       };
+    case "achievementsOpen":
+      return { ...state, achievementEditor: mockEditor(state, message.xuid, "") };
+    case "achievementsClose":
+      return { ...state, achievementEditor: null };
+    case "achievementsTitle": {
+      const editor = state.achievementEditor;
+      return editor ? { ...state, achievementEditor: mockEditor(state, editor.xuid, message.titleId) } : state;
+    }
+    case "achievementsSet": {
+      const editor = state.achievementEditor;
+      const game = (mockGames[message.xuid] ?? []).find((g) => g.id === message.titleId);
+      if (!editor || !editor.editable || !game) return state;
+      const time = message.time ?? Date.now();
+      game.achievements = game.achievements.map((a) =>
+        !message.ids.includes(a.id)
+          ? a
+          : message.unlocked
+            ? { ...a, unlocked: true, time }
+            : { ...a, unlocked: false, online: false, time: 0 }
+      );
+      return { ...state, achievementEditor: mockEditor(state, editor.xuid, editor.title?.id ?? "") };
+    }
     case "profileSignIn":
       return {
         ...state,

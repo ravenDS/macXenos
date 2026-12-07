@@ -40,7 +40,8 @@ export type GlyphName =
   | "wrench"
   | "speed"
   | "resolution"
-  | "eye";
+  | "eye"
+  | "lock";
 
 const shapes: Record<GlyphName, ReactNode> = {
   // A controller: two grips under one body, a d-pad cut on the left and the
@@ -299,6 +300,14 @@ const shapes: Record<GlyphName, ReactNode> = {
       <path d="M16.8 11.9c3 .2 4.9 2.7 4.9 6.6h-4.3c0-2.5-.9-4.6-2.5-6 .5-.4 1.1-.6 1.9-.6Z" />
       <circle cx="9" cy="7.8" r="3.7" />
       <path d="M2.3 20.5c0-4.1 3-6.9 6.7-6.9s6.7 2.8 6.7 6.9Z" />
+    </>
+  ),
+  // A padlock: the shackle over the body, a keyhole cut in it.
+  lock: (
+    <>
+      <path d="M6.9 10.6V8.1a5.1 5.1 0 0 1 10.2 0v2.5h-2.5V8.1a2.6 2.6 0 0 0-5.2 0v2.5Z" />
+      <rect x="4.4" y="10.2" width="15.2" height="11.3" rx="2.2" />
+      <path className="glyph-cut" d="M12 13.3a1.7 1.7 0 0 1 .85 3.17v2.33h-1.7v-2.33A1.7 1.7 0 0 1 12 13.3Z" />
     </>
   ),
   globe: (

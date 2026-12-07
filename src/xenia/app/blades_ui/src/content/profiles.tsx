@@ -6,6 +6,7 @@ import { showToast } from "../ui/toast";
 import { Aside, PaneAction } from "./parts";
 import { Gamercard } from "../ui/gamercard";
 import { openPicturePicker } from "../ui/picture-picker";
+import { openAchievements } from "../ui/achievements";
 import { t } from "../i18n";
 
 /* ==========================================================================
@@ -143,6 +144,13 @@ function ProfilePane({ xuid }: { xuid: string }) {
           showToast(t("profiles.renamed"), name);
         }}
       />
+      <p className="pref-group m-0">{t("achievements.title")}</p>
+      {/* Only a signed-in profile has its games loaded. */}
+      {profile.slot >= 0 ? (
+        <PaneAction onSelect={() => openAchievements(profile.xuid)}>{t("achievements.edit")}</PaneAction>
+      ) : (
+        <Aside>{t("achievements.signInFirst")}</Aside>
+      )}
       <p className="pref-group m-0">{t("profiles.saves")}</p>
       <PaneAction onSelect={() => send({ op: "profileFolder", xuid: profile.xuid })}>{t("profiles.showSavesInFinder")}</PaneAction>
       <DeleteProfile profile={profile} />

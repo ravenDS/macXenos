@@ -49,9 +49,9 @@ class GpdInfoTitle : public GpdInfo {
   uint32_t GetUnlockedAchievementCount();
 
  private:
-  const char16_t* GetAchievementTitlePtr(const uint32_t id);
-  const char16_t* GetAchievementDescriptionPtr(const uint32_t id);
-  const char16_t* GetAchievementUnachievedDescriptionPtr(const uint32_t id);
+  // The index-th of the strings after an achievement's header (0 name, 1
+  // description, 2 locked description), read within the entry's size.
+  std::u16string GetAchievementString(const uint32_t id, uint32_t index);
 };
 
 }  // namespace xam

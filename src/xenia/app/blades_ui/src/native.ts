@@ -99,6 +99,52 @@ export type Profile = {
   stats?: { games: number; gamerscore: number; achievements: number };
 };
 
+/** A game a profile has played, in its achievement editor. */
+export type AchievementTitle = {
+  /** The title ID, 8 hex digits. */
+  id: string;
+  name: string;
+  /** Its icon (/title-icons/...), or "" for none. */
+  icon: string;
+  unlocked: number;
+  total: number;
+  score: number;
+  maxScore: number;
+};
+
+export type Achievement = {
+  id: number;
+  name: string;
+  description: string;
+  /** What the game shows while it is locked. */
+  lockedDescription: string;
+  gamerscore: number;
+  unlocked: boolean;
+  /** Unlocked on Xbox Live (on a console). */
+  online: boolean;
+  /** When it was unlocked, in Unix milliseconds; 0 when locked or unknown. */
+  time: number;
+  /** A secret achievement: its name and description stay hidden until it
+      is unlocked. */
+  secret: boolean;
+  /** Its picture (/title-icons/achievements/...), or "" while macXenos has
+      none: a locked one's arrives the next time the game runs. */
+  image: string;
+};
+
+/** The achievement editor (Profiles), while open for a profile. */
+export type AchievementEditor = {
+  xuid: string;
+  /** Only a signed-in profile's games are loaded. */
+  signedIn: boolean;
+  /** Changes wait until no game runs. */
+  editable: boolean;
+  /** The games it played, most recently played first. */
+  titles: AchievementTitle[];
+  /** The game open in the editor, with its achievements. */
+  title: { id: string; name: string; achievements: Achievement[] } | null;
+};
+
 export type ConsoleOption = { value: number; label: string };
 
 export type ConsoleField = {
@@ -184,6 +230,8 @@ export type NativeState = {
   gameFolders: GameFolders;
   musicPlayer: MusicPlayer;
   profiles: Profile[];
+  /** The achievement editor, or null while it is closed. */
+  achievementEditor: AchievementEditor | null;
   dashSounds: DashSounds;
   gamerPictures: GamerPictures;
   /** The Mac's preferred languages, most preferred first (BCP 47); empty
@@ -233,6 +281,13 @@ export type NativeMessage =
   | { op: "profileRename"; xuid: string; gamertag: string }
   | { op: "profileDelete"; xuid: string }
   | { op: "profileFolder"; xuid: string }
+  | { op: "achievementsOpen"; xuid: string }
+  | { op: "achievementsClose" }
+  /** "" goes back to the list of games. */
+  | { op: "achievementsTitle"; titleId: string }
+  /** `time` (Unix milliseconds) dates an unlock; none for the moment it's
+      made. Ignored while a game runs. */
+  | { op: "achievementsSet"; xuid: string; titleId: string; ids: number[]; unlocked: boolean; time?: number }
   | { op: "close" };
 
 type WebKitHandler = { postMessage(message: unknown): void };
@@ -369,6 +424,7 @@ function emptyState(): NativeState {
     gameFolders: { folders: [], scanning: false, found: 0, checked: 0, total: 0 },
     musicPlayer: { available: false, state: "idle", volume: 1 },
     profiles: [],
+    achievementEditor: null,
     dashSounds: { status: "unavailable", error: "", asked: true },
     gamerPictures: { status: "unavailable", error: "", pictures: 0, titles: 0, bytes: 0, received: 0, total: 0 },
     systemLanguages: [],

@@ -26,7 +26,7 @@ import { playSound } from "./sound";
 
 // --- Which one is open ------------------------------------------------------------
 
-export type SubBladeId = "all-games" | "game-folders" | "gamer-picture" | "acknowledgements";
+export type SubBladeId = "all-games" | "game-folders" | "gamer-picture" | "achievements" | "acknowledgements";
 
 let openId: SubBladeId | null = null;
 const listeners = new Set<() => void>();
@@ -111,6 +111,9 @@ type SubBladeProps = {
   /** Y, when the list has a use for it (day and night stay with the
       blades either way). */
   onY?: () => void;
+  /** ← (-1) or → (+1) on row `index` of a list, for a row that steps
+      through values; true when the row took it. */
+  onAdjust?: (index: number, step: -1 | 1) => boolean;
   /** Called whenever the highlighted row changes. */
   onFocusChange?: (index: number) => void;
   /** Starting over (a new sort order, another level of the list) at
@@ -137,6 +140,7 @@ export function SubBlade({
   onActivate,
   onX,
   onY,
+  onAdjust,
   onFocusChange,
   resetKey,
   resetFocus = 0,
@@ -250,7 +254,8 @@ export function SubBlade({
         // it has a use for it.
         if (!event.repeat) onY?.();
       } else if (key === "ArrowLeft" || key === "ArrowRight") {
-        // Nothing beside this list.
+        // Nothing beside this list; a row may step through values.
+        if (count && onAdjust?.(clamped, key === "ArrowLeft" ? -1 : 1)) playSound("toggle");
       } else if ((key === "Enter" || key === "a" || key === "A" || key === " ") && !event.repeat) {
         if (count) {
           playSound("select");

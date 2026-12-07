@@ -10,6 +10,9 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/xam/user_profile.h"
 
+#include <fstream>
+#include <iterator>
+
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/stb/stb_image.h"
 #include "xenia/kernel/kernel_state.h"
@@ -25,6 +28,56 @@ DECLARE_int32(user_language);
 namespace xe {
 namespace kernel {
 namespace xam {
+
+namespace {
+// Writes |data| to |path| through a temporary file beside it, so the
+// settings page never reads half an image. False on any error.
+bool WriteImageFile(const std::filesystem::path& path,
+                    std::span<const uint8_t> data) {
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  if (ec) {
+    return false;
+  }
+  std::filesystem::path temp = path;
+  temp += ".tmp";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      return false;
+    }
+    out.write(reinterpret_cast<const char*>(data.data()),
+              static_cast<std::streamsize>(data.size()));
+    if (!out) {
+      out.close();
+      std::filesystem::remove(temp, ec);
+      return false;
+    }
+  }
+  std::filesystem::rename(temp, path, ec);
+  if (ec) {
+    std::filesystem::remove(temp, ec);
+    return false;
+  }
+  return true;
+}
+
+// Whether |path| already holds an image of |size| bytes.
+bool HasImageFile(const std::filesystem::path& path, size_t size) {
+  std::error_code ec;
+  const auto existing = std::filesystem::file_size(path, ec);
+  return !ec && existing == size;
+}
+
+std::vector<uint8_t> ReadImageFile(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return {};
+  }
+  return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),
+                              std::istreambuf_iterator<char>());
+}
+}  // namespace
 
 bool UserTracker::AddUser(uint64_t xuid) {
   if (IsUserTracked(xuid)) {
@@ -334,6 +387,209 @@ void UserTracker::UpdateSpaInfo(SpaInfo* spa_info) {
   UpdateProfileGpd();
   UpdateTitleGpdFile();
   UpdateMissingAchievemntsIcons();
+  CacheAchievementImages();
+}
+
+std::filesystem::path UserTracker::AchievementImagePath(uint32_t title_id,
+                                                        uint32_t image_id) {
+  const std::filesystem::path& root =
+      kernel_state()->emulator()->storage_root();
+  if (root.empty()) {
+    return {};
+  }
+  return root / "title_icons" / "achievements" /
+         fmt::format("{:08X}", title_id) / fmt::format("{:08X}.png", image_id);
+}
+
+void UserTracker::CacheAchievementImages() const {
+  // Only games, which profiles keep achievements for.
+  if (!spa_data_ || !spa_data_->include_in_profile() ||
+      spa_data_->is_system_app()) {
+    return;
+  }
+  const uint32_t title_id = spa_data_->title_id();
+  std::set<uint32_t> seen;
+  uint32_t saved = 0;
+  uint32_t failed = 0;
+  for (const auto* entry : spa_data_->GetAchievements()) {
+    if (!entry) {
+      continue;
+    }
+    const uint32_t image_id = entry->image_id;
+    if (!seen.insert(image_id).second) {
+      continue;
+    }
+    const auto image = spa_data_->GetIcon(image_id);
+    const auto path = AchievementImagePath(title_id, image_id);
+    if (image.empty() || path.empty() || HasImageFile(path, image.size())) {
+      continue;
+    }
+    if (WriteImageFile(path, image)) {
+      ++saved;
+    } else {
+      ++failed;
+    }
+  }
+  if (saved || failed) {
+    XELOGI("Achievement images of {:08X}: {} saved, {} failed", title_id, saved,
+           failed);
+  }
+}
+
+void UserTracker::ExportAchievementImages(uint64_t xuid,
+                                          uint32_t title_id) const {
+  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user) {
+    return;
+  }
+  auto game_gpd = user->games_gpd_.find(title_id);
+  if (game_gpd == user->games_gpd_.end()) {
+    return;
+  }
+  GpdInfoTitle& title_gpd = game_gpd->second;
+  std::set<uint32_t> seen;
+  for (const uint32_t id : title_gpd.GetAchievementsIds()) {
+    const auto entry = title_gpd.GetAchievementEntry(id);
+    if (!entry) {
+      continue;
+    }
+    const uint32_t image_id = entry->image_id;
+    if (!seen.insert(image_id).second) {
+      continue;
+    }
+    const auto image = title_gpd.GetImage(image_id);
+    const auto path = AchievementImagePath(title_id, image_id);
+    if (image.empty() || path.empty() || HasImageFile(path, image.size())) {
+      continue;
+    }
+    if (!WriteImageFile(path, image)) {
+      XELOGW("Cannot save achievement image {}", xe::path_to_utf8(path));
+    }
+  }
+}
+
+std::optional<uint32_t> UserTracker::SetAchievementsUnlocked(
+    uint64_t xuid, uint32_t title_id, std::span<const uint32_t> achievement_ids,
+    bool unlocked, uint64_t unlock_time) {
+  if (!IsUserTracked(xuid)) {
+    return std::nullopt;
+  }
+  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user) {
+    return std::nullopt;
+  }
+  auto game_gpd = user->games_gpd_.find(title_id);
+  if (game_gpd == user->games_gpd_.end() ||
+      !user->dashboard_gpd_.GetTitleInfo(title_id)) {
+    return std::nullopt;
+  }
+  GpdInfoTitle& title_gpd = game_gpd->second;
+
+  constexpr uint32_t kUnlockedFlags =
+      static_cast<uint32_t>(AchievementFlags::kAchieved) |
+      static_cast<uint32_t>(AchievementFlags::kAchievedOnline);
+  const uint64_t time =
+      unlock_time ? unlock_time : Clock::QueryGuestSystemTime();
+
+  // The achievements first. Entries are only pointed into while nothing is
+  // added to the GPD, so the images that newly unlocked ones need are added
+  // afterwards.
+  uint32_t changed = 0;
+  uint32_t online_relocked = 0;
+  std::vector<uint32_t> images_needed;
+  for (const uint32_t id : achievement_ids) {
+    auto entry = title_gpd.GetAchievementEntry(id);
+    if (!entry) {
+      XELOGW("{}: title {:08X} has no achievement {}", __func__, title_id, id);
+      continue;
+    }
+    const uint32_t flags = entry->flags;
+    const bool was_unlocked = (flags & kUnlockedFlags) != 0;
+    if (unlocked) {
+      if (!was_unlocked) {
+        entry->flags =
+            flags | static_cast<uint32_t>(AchievementFlags::kAchieved);
+        images_needed.push_back(entry->image_id);
+      }
+      entry->unlock_time = time;
+      ++changed;
+    } else if (was_unlocked) {
+      if (flags & static_cast<uint32_t>(AchievementFlags::kAchievedOnline)) {
+        ++online_relocked;
+      }
+      entry->flags = flags & ~kUnlockedFlags;
+      entry->unlock_time = 0;
+      ++changed;
+    }
+  }
+  if (!changed) {
+    return 0;
+  }
+
+  // The GPD keeps an unlocked achievement's image: from the cache the game
+  // filled the last time it ran, else it's added at its next run
+  // (UpdateMissingAchievemntsIcons).
+  for (const uint32_t image_id : images_needed) {
+    if (!title_gpd.GetImage(image_id).empty()) {
+      continue;
+    }
+    const auto path = AchievementImagePath(title_id, image_id);
+    const std::vector<uint8_t> image =
+        path.empty() ? std::vector<uint8_t>() : ReadImageFile(path);
+    if (!image.empty()) {
+      title_gpd.AddImage(image_id, image);
+    }
+  }
+
+  // The title's summary in the profile, recounted from its GPD; the
+  // gamercard counts move by the difference, as a game's own unlock moves
+  // them (UnlockAchievement).
+  const uint32_t unlocked_count = title_gpd.GetUnlockedAchievementCount();
+  const uint32_t gamerscore = title_gpd.GetGamerscore();
+  int32_t unlocked_difference = 0;
+  int32_t gamerscore_difference = 0;
+  {
+    auto title_info = user->dashboard_gpd_.GetTitleInfo(title_id);
+    if (!title_info) {
+      return std::nullopt;
+    }
+    unlocked_difference =
+        static_cast<int32_t>(unlocked_count) -
+        static_cast<int32_t>(title_info->achievements_unlocked);
+    gamerscore_difference = static_cast<int32_t>(gamerscore) -
+                            static_cast<int32_t>(title_info->gamerscore_earned);
+    title_info->achievements_count = title_gpd.GetAchievementCount();
+    title_info->achievements_unlocked = unlocked_count;
+    title_info->gamerscore_total = title_gpd.GetTotalGamerscore();
+    title_info->gamerscore_earned = gamerscore;
+    const uint16_t online = title_info->online_achievement_count;
+    title_info->online_achievement_count = static_cast<uint16_t>(
+        online > online_relocked ? online - online_relocked : 0);
+  }
+  // Settings are entries of the GPDs too; nothing above points into them now.
+  if (gamerscore_difference) {
+    UpdateSettingValue(xuid, kDashboardID,
+                       UserSettingId::XPROFILE_GAMERCARD_CRED,
+                       gamerscore_difference);
+    UpdateSettingValue(xuid, title_id,
+                       UserSettingId::XPROFILE_GAMERCARD_TITLE_CRED_EARNED,
+                       gamerscore_difference);
+  }
+  if (unlocked_difference) {
+    UpdateSettingValue(xuid, kDashboardID,
+                       UserSettingId::XPROFILE_GAMERCARD_ACHIEVEMENTS_EARNED,
+                       unlocked_difference);
+    UpdateSettingValue(
+        xuid, title_id,
+        UserSettingId::XPROFILE_GAMERCARD_TITLE_ACHIEVEMENTS_EARNED,
+        unlocked_difference);
+  }
+
+  user->WriteGpd(title_id);
+  user->WriteGpd(kDashboardID);
+  XELOGI("Achievement editor: {} {} achievement(s) of {:08X} for {}",
+         unlocked ? "unlocked" : "locked", changed, title_id, user->name());
+  return changed;
 }
 
 void UserTracker::UpdateTitleGpdFile() {

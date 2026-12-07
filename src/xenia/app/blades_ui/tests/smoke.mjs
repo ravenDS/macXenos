@@ -498,6 +498,125 @@ const tests = {
     expect((await page.eval(row)) === "More pictures", "library still installed after delete");
   },
 
+  async "Achievements unlock, lock on a second A, and unlock or lock all on a second X"(page, base) {
+    await page.open(base, "#profiles/profile-E030000012345678");
+    await page.eval("[...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit achievements').click()");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    const title = "document.querySelector('.subblade h2')?.textContent";
+    const games = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
+    // Games without achievements aren't offered.
+    expect((await page.eval(games)) === "Sonic Generations | Just Cause 2 | Halo 3", `games: ${await page.eval(games)}`);
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(title)) === "Sonic Generations", `opened ${await page.eval(title)}`);
+    const summary = "document.querySelector('.subblade p.subblade-sub')?.textContent";
+    expect((await page.eval(summary)) === "3 of 8 unlocked · 40 of 180 gamerscore", `summary: ${await page.eval(summary)}`);
+    // A secret stays hidden until Y shows it.
+    const secret = "[...document.querySelectorAll('.subblade .subblade-name')].filter((e) => e.textContent === 'Secret achievement').length";
+    expect((await page.eval(secret)) === 2, "secret achievements are not hidden");
+    await page.key("y");
+    expect((await page.eval(secret)) === 0, "Y did not show the secrets");
+    // A locked one unlocks on A.
+    for (let i = 0; i < 2; i++) await page.key("ArrowDown");
+    expect((await page.eval(focusedSubRow)) === "Ring Hoarder", `focused ${await page.eval(focusedSubRow)}`);
+    await page.key("a");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(summary)) === "4 of 8 unlocked · 70 of 180 gamerscore", `after unlock: ${await page.eval(summary)}`);
+    // Locking it asks twice.
+    await page.key("a");
+    expect((await page.eval("document.querySelector('.subblade-action[data-armed]')?.textContent")) === "Press A again", "first A did not arm");
+    expect((await page.eval(summary)).startsWith("4 of 8"), "locked on the first A");
+    await page.key("a");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(summary)).startsWith("3 of 8"), `after lock: ${await page.eval(summary)}`);
+    // Unlock all asks twice too.
+    await page.key("x");
+    expect((await page.eval(subLegend)).includes("Press X again to unlock all"), `legend: ${await page.eval(subLegend)}`);
+    expect((await page.eval(summary)).startsWith("3 of 8"), "unlocked all on the first X");
+    await page.key("x");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(summary)) === "8 of 8 unlocked · 180 of 180 gamerscore", `after all: ${await page.eval(summary)}`);
+    // With every one unlocked, X locks them all instead, also on a second X.
+    expect(!(await page.eval(subLegend)).includes("Unlock all"), "Unlock all offered with nothing locked");
+    expect((await page.eval(subLegend)).includes("Lock all"), `no Lock all: ${await page.eval(subLegend)}`);
+    await page.key("x");
+    expect((await page.eval(subLegend)).includes("Press X again to lock all"), `legend: ${await page.eval(subLegend)}`);
+    expect((await page.eval(summary)).startsWith("8 of 8"), "locked all on the first X");
+    await page.key("x");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(summary)) === "0 of 8 unlocked · 0 of 180 gamerscore", `after lock all: ${await page.eval(summary)}`);
+    expect((await page.eval(subLegend)).includes("Unlock all"), "Unlock all not back once some are locked");
+    // B goes back to the games, with the counts updated.
+    await page.key("b");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(title)) === "Achievements", `back at ${await page.eval(title)}`);
+    expect((await page.eval("document.querySelector('.subblade .subblade-sub')?.textContent")) === "0 of 8 Achievements",
+      "the game's count did not change");
+  },
+
+  async "Achievements record a chosen unlock date"(page, base) {
+    await page.open(base, "#profiles/profile-E030000012345678");
+    await page.eval("[...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit achievements').click()");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    await page.key("ArrowDown");
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    await page.key("Home");
+    expect((await page.eval(focusedSubRow)) === "Unlock date", `focused ${await page.eval(focusedSubRow)}`);
+    await page.key("Enter");
+    expect((await page.eval("document.querySelector('.subblade h2')?.textContent")) === "Unlock date", "the date did not open");
+    // From the frozen clock (8 October 2026, 4:20 PM): never past now, so a
+    // year forward stops at now; then a year back and a month forward.
+    const draft = "document.querySelector('.subblade-item:last-child .subblade-sub')?.textContent";
+    await page.key("ArrowRight");
+    expect((await page.eval(draft)) === "Oct 8, 2026, 4:20 PM", `a year ahead: ${await page.eval(draft)}`);
+    await page.key("ArrowLeft");
+    await page.key("ArrowDown");
+    await page.key("ArrowRight");
+    expect((await page.eval(draft)) === "Nov 8, 2025, 4:20 PM", `draft: ${await page.eval(draft)}`);
+    await page.key("End");
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(focusedSubRow)) === "Unlock date", "did not come back to the date's row");
+    // The first locked achievement of Just Cause 2, unlocked on that date.
+    await page.key("ArrowDown");
+    await page.key("ArrowDown");
+    await page.key("a");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    const status = "document.querySelector('.subblade-row[data-focused=true] .sr-only')?.textContent";
+    expect((await page.eval(status)) === "Unlocked Nov 8, 2025, 4:20 PM", `status: ${await page.eval(status)}`);
+  },
+
+  async "Achievements can only be viewed while a game runs, and need a signed-in profile"(page, base) {
+    await page.open(base, "#profiles/profile-E030000087654321");
+    const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')";
+    expect((await page.eval(`${pane}.textContent`)).includes("Sign this profile in to see and edit its achievements."),
+      "a signed-out profile offers the editor");
+    await page.open(base, "#profiles/profile-E030000012345678");
+    await page.eval(`import("/src/mock.ts").then(({ mockState }) => {
+      const state = mockState();
+      state.titleOpen = true;
+      state.titleName = "Halo 3";
+      window.__xeniaReceive(JSON.stringify(state));
+    })`);
+    await page.eval("new Promise((r) => setTimeout(r, 100))");
+    await page.eval("[...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit achievements').click()");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    expect((await page.eval("document.querySelector('.subblade .menu-note')?.textContent") ?? "").startsWith("A game is running"),
+      "no note while a game runs");
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    const summary = "document.querySelector('.subblade p.subblade-sub')?.textContent";
+    for (let i = 0; i < 2; i++) await page.key("ArrowDown");
+    await page.key("a");
+    await page.key("x");
+    await page.key("x");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(summary)).startsWith("3 of 8"), `changed while playing: ${await page.eval(summary)}`);
+    const legend = await page.eval(subLegend);
+    expect(!legend.includes("Unlock") && !legend.includes("Lock"), `legend offers changes: ${legend}`);
+  },
+
   async "Volume steps with left and right on the controller"(page, base) {
     await page.open(base, "#audio/volume");
     await page.key("Enter");
