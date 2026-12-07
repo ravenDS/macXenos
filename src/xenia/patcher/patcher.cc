@@ -8,19 +8,40 @@
  */
 #include <cstring>
 
+#include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
+#include "xenia/patcher/patch_settings.h"
 #include "xenia/patcher/patcher.h"
+
+DECLARE_bool(apply_patches);
 
 namespace xe {
 namespace patcher {
 
-Patcher::Patcher(const std::filesystem::path patches_root) {
+Patcher::Patcher(const std::filesystem::path patches_root)
+    : patches_root_(patches_root) {
   is_any_patch_applied_ = false;
   patch_db_ = new PatchDB(patches_root);
 }
 
 void Patcher::ApplyPatchesForTitle(Memory* memory, const uint32_t title_id,
                                    const std::optional<uint64_t> hash) {
+  const TitlePatches setting = GetTitlePatches(patches_root_, title_id);
+  const bool apply =
+      setting == TitlePatches::kOn ||
+      (setting == TitlePatches::kDefault && cvars::apply_patches);
+  if (!apply) {
+    if (setting == TitlePatches::kOff) {
+      XELOGI("Patcher: game patches are off for {:08X} (its own setting)",
+             title_id);
+    }
+    return;
+  }
+  if (setting == TitlePatches::kOn && !cvars::apply_patches) {
+    XELOGI("Patcher: game patches are on for {:08X} (its own setting)",
+           title_id);
+  }
+  patch_db_->LoadPatches();
   const auto title_patches = patch_db_->GetTitlePatches(title_id, hash);
 
   for (const PatchFileEntry& patchFile : title_patches) {
@@ -32,6 +53,13 @@ void Patcher::ApplyPatchesForTitle(Memory* memory, const uint32_t title_id,
              patchFile.title_name, patchFile.title_id, patchEntry.patch_name);
       ApplyPatch(memory, &patchEntry);
     }
+  }
+}
+
+void Patcher::RecordModule(const uint32_t title_id, const std::string& name,
+                           const std::optional<uint64_t> hash) {
+  if (hash) {
+    RecordTitleModule(patches_root_, title_id, name, *hash);
   }
 }
 

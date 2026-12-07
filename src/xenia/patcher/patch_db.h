@@ -101,6 +101,7 @@ class PatchDB {
   PatchDB(const std::filesystem::path patches_root);
   ~PatchDB();
 
+  // Reads every patch file, the first time only.
   void LoadPatches();
 
   PatchFileEntry ReadPatchFile(const std::filesystem::path& file_path) const;
@@ -134,6 +135,7 @@ class PatchDB {
 
   std::vector<PatchFileEntry> loaded_patches_;
   std::filesystem::path patches_root_;
+  bool loaded_ = false;
 };
 }  // namespace patcher
 }  // namespace xe

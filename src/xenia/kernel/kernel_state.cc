@@ -718,6 +718,8 @@ X_RESULT KernelState::FinishLoadingUserModule(
   module->Dump();
   emulator_->patcher()->ApplyPatchesForTitle(memory_, module->title_id(),
                                              module->hash());
+  emulator_->patcher()->RecordModule(module->title_id(), module->name(),
+                                     module->hash());
   emulator_->on_patch_apply();
   if (module->xex_module()) {
     module->xex_module()->Precompile();

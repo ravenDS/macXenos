@@ -13,6 +13,7 @@
 #include "xenia/memory.h"
 
 #include "xenia/patcher/patch_db.h"
+#include "xenia/patcher/patch_settings.h"
 
 #include <set>
 
@@ -24,22 +25,25 @@ namespace patcher {
 
 PatchDB::PatchDB(const std::filesystem::path patches_root) {
   patches_root_ = patches_root;
-  LoadPatches();
 }
 
 PatchDB::~PatchDB() {}
 
 void PatchDB::LoadPatches() {
-  if (!cvars::apply_patches) {
+  // Read when a game's patches first apply (Patcher::ApplyPatchesForTitle
+  // decides whether they do: the game's own setting, else apply_patches).
+  if (loaded_) {
     return;
   }
+  loaded_ = true;
 
   // Built-in patches ship with the program (docs/game_patches: beside a bare
   // binary as game_patches/, inside the app bundle as
   // Contents/Resources/game_patches/). A file of the same name in the storage
   // root's patches/ folder replaces the built-in one, so a user can disable or
   // change a shipped patch.
-  const std::filesystem::path patches_directory = patches_root_ / "patches";
+  const std::filesystem::path patches_directory =
+      UserPatchesFolder(patches_root_);
   const std::vector<xe::filesystem::FileInfo> user_files =
       filesystem::ListFiles(patches_directory);
   std::set<std::string> user_names;
@@ -75,14 +79,9 @@ void PatchDB::LoadPatches() {
     }
   };
 
-  const auto exe_folder = xe::filesystem::GetExecutableFolder();
-  for (const auto& folder :
-       {exe_folder / "game_patches",
-        exe_folder / ".." / "Resources" / "game_patches"}) {
-    if (std::filesystem::exists(folder)) {
-      load_files(filesystem::ListFiles(folder), true);
-      break;
-    }
+  const std::filesystem::path built_in = BuiltInPatchesFolder();
+  if (!built_in.empty()) {
+    load_files(filesystem::ListFiles(built_in), true);
   }
   load_files(user_files, false);
   XELOGI("PatchDB: Loaded patches for {} titles", loaded_patches_.size());
