@@ -13,6 +13,7 @@ import { FolderEditor } from "./folder-editor";
 import { Acknowledgements } from "./acknowledgements";
 import { PicturePicker } from "./picture-picker";
 import { Achievements } from "./achievements";
+import { ManageContent } from "./manage-content";
 
 /**
  * The dashboard's mechanism, and only the mechanism: which blade is open, how
@@ -151,6 +152,7 @@ export function BladeDeck({ blades }: { blades: BladeDef[] }) {
       <Acknowledgements />
       <PicturePicker tone="indigo" />
       <Achievements tone="indigo" />
+      <ManageContent tone="teal" />
     </>
   );
 }

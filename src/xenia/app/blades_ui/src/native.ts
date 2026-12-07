@@ -145,6 +145,47 @@ export type AchievementEditor = {
   title: { id: string; name: string; achievements: Achievement[] } | null;
 };
 
+/** A package installed in the content folder (Manage Content). */
+export type InstalledContentItem = {
+  /** "XUID/TITLE/TYPE/package": what the ops name it by. */
+  key: string;
+  /** From its header; "" without one. */
+  name: string;
+  /** Its folder: its content ID, for a download. */
+  fileName: string;
+  /** The XContent type (0x2 a download, 0xB0000 a title update, ...). */
+  type: number;
+  /** The profile it belongs to, 16 hex digits; all zeros for everyone's. */
+  xuid: string;
+  /** Bytes. */
+  size: number;
+  files: number;
+  /** From the package, when macXenos installed it; else "". */
+  description: string;
+  publisher: string;
+  /** The licenses it grants, a mask of bits (0x1 the commonest), from its
+   *  header; null when the header doesn't say (content a game made). */
+  license: number | null;
+  /** Its picture (/title-icons/... or /content/...), or "". */
+  icon: string;
+};
+
+export type InstalledContentGame = {
+  /** The title ID, 8 hex digits. */
+  id: string;
+  /** "" when nothing names it. */
+  name: string;
+  icon: string;
+  items: InstalledContentItem[];
+};
+
+/** Manage Content, while open: by game, named games A to Z first. */
+export type InstalledContent = {
+  /** Deleting waits until no game runs. */
+  editable: boolean;
+  games: InstalledContentGame[];
+};
+
 export type ConsoleOption = { value: number; label: string };
 
 export type ConsoleField = {
@@ -232,6 +273,8 @@ export type NativeState = {
   profiles: Profile[];
   /** The achievement editor, or null while it is closed. */
   achievementEditor: AchievementEditor | null;
+  /** Manage Content, or null while it is closed. */
+  installedContent: InstalledContent | null;
   dashSounds: DashSounds;
   gamerPictures: GamerPictures;
   /** The Mac's preferred languages, most preferred first (BCP 47); empty
@@ -288,6 +331,11 @@ export type NativeMessage =
   /** `time` (Unix milliseconds) dates an unlock; none for the moment it's
       made. Ignored while a game runs. */
   | { op: "achievementsSet"; xuid: string; titleId: string; ids: number[]; unlocked: boolean; time?: number }
+  | { op: "contentOpen" }
+  | { op: "contentClose" }
+  | { op: "contentReveal"; key: string }
+  /** Ignored while a game runs. */
+  | { op: "contentDelete"; key: string }
   | { op: "close" };
 
 type WebKitHandler = { postMessage(message: unknown): void };
@@ -425,6 +473,7 @@ function emptyState(): NativeState {
     musicPlayer: { available: false, state: "idle", volume: 1 },
     profiles: [],
     achievementEditor: null,
+    installedContent: null,
     dashSounds: { status: "unavailable", error: "", asked: true },
     gamerPictures: { status: "unavailable", error: "", pictures: 0, titles: 0, bytes: 0, received: 0, total: 0 },
     systemLanguages: [],

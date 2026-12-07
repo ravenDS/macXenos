@@ -11,6 +11,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <ranges>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,6 +24,7 @@
 #include "config.h"
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/tabulate/single_include/tabulate/tabulate.hpp"
+#include "third_party/tomlplusplus/toml.hpp"
 #include "third_party/zarchive/include/zarchive/zarchivecommon.h"
 #include "third_party/zarchive/include/zarchive/zarchivewriter.h"
 #include "third_party/zarchive/src/sha_256.h"
@@ -944,7 +947,88 @@ X_STATUS Emulator::ProcessContentPackageHeader(
   installation_info.icon_ = imgui_drawer_->LoadImGuiIcon(
       std::span<const uint8_t>(header->content_metadata.title_thumbnail,
                                header->content_metadata.title_thumbnail_size));
+
+  // Kept once it's installed, for Manage Content. A picture runs into the
+  // field after it in an older header, so never past that.
+  const auto& metadata = header->content_metadata;
+  installation_info.xuid_ = xuid;
+  installation_info.title_id_ = metadata.execution_info.title_id;
+  installation_info.title_name_ = xe::to_utf8(metadata.title_name());
+  installation_info.description_ =
+      xe::to_utf8(metadata.description(XLanguage::kEnglish));
+  installation_info.publisher_ = xe::to_utf8(metadata.publisher());
+  constexpr uint32_t kMaxThumbnail = vfs::XContentMetadata::kThumbLengthV1;
+  installation_info.thumbnail_.assign(
+      metadata.thumbnail,
+      metadata.thumbnail +
+          std::min<uint32_t>(metadata.thumbnail_size, kMaxThumbnail));
+  installation_info.title_thumbnail_.assign(
+      metadata.title_thumbnail,
+      metadata.title_thumbnail +
+          std::min<uint32_t>(metadata.title_thumbnail_size, kMaxThumbnail));
   return X_STATUS_SUCCESS;
+}
+
+std::filesystem::path Emulator::content_info_root() const {
+  if (storage_root_.empty()) {
+    return {};
+  }
+  return storage_root_ / "title_icons" / "content";
+}
+
+void Emulator::SaveContentPackageInfo(const ContentInstallEntry& entry) const {
+  const std::filesystem::path root = content_info_root();
+  if (root.empty()) {
+    return;
+  }
+  static constexpr uint8_t kPngSignature[] = {0x89, 'P', 'N', 'G'};
+  auto is_png = [](const std::vector<uint8_t>& data) {
+    return data.size() > sizeof(kPngSignature) &&
+           std::memcmp(data.data(), kPngSignature, sizeof(kPngSignature)) == 0;
+  };
+  auto write = [](const std::filesystem::path& path,
+                  const std::vector<uint8_t>& data) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char*>(data.data()),
+               std::streamsize(data.size()));
+  };
+
+  std::filesystem::path base =
+      root / fmt::format("{:016X}", entry.xuid_) /
+      fmt::format("{:08X}", entry.title_id_) /
+      fmt::format("{:08X}", static_cast<uint32_t>(entry.content_type_)) /
+      entry.path_.filename();
+  std::error_code ec;
+  std::filesystem::create_directories(base.parent_path(), ec);
+  if (ec) {
+    XELOGW("Cannot keep the details of {}: {}", xe::path_to_utf8(base),
+           ec.message());
+    return;
+  }
+  toml::table table;
+  table.insert("title_name", entry.title_name_);
+  table.insert("description", entry.description_);
+  table.insert("publisher", entry.publisher_);
+  {
+    std::filesystem::path info = base;
+    info += ".toml";
+    std::ofstream file(info, std::ios::trunc);
+    file << table;
+  }
+  if (is_png(entry.thumbnail_)) {
+    std::filesystem::path picture = base;
+    picture += ".png";
+    write(picture, entry.thumbnail_);
+  }
+  // Its game's icon too, for a game macXenos hasn't seen (the dashboard's
+  // title_icons/<title ID>.png).
+  const std::filesystem::path title_icon =
+      storage_root_ / "title_icons" /
+      fmt::format("{:08X}.png", entry.title_id_);
+  if (entry.title_id_ && is_png(entry.title_thumbnail_) &&
+      !std::filesystem::exists(title_icon, ec)) {
+    write(title_icon, entry.title_thumbnail_);
+  }
 }
 
 X_STATUS Emulator::InstallContentPackage(
@@ -1022,6 +1106,7 @@ X_STATUS Emulator::InstallContentPackage(
 
   installation_info.installation_state_ = InstallState::installed;
   installation_info.currently_installed_size_ = installation_info.content_size_;
+  SaveContentPackageInfo(installation_info);
   kernel_state()->BroadcastNotification(kXNotificationLiveContentInstalled, 0);
 
   if (installation_info.content_type_ == XContentType::kProfile) {

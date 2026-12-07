@@ -15,6 +15,9 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
+
+#include "xenia/app/installed_content.h"
 
 namespace xe {
 namespace app {
@@ -79,6 +82,8 @@ class BladesModel {
   void WriteMusicPlayer(StateWriter& w);
   void WriteProfiles(StateWriter& w);
   void WriteAchievementEditor(StateWriter& w);
+  void WriteInstalledContent(StateWriter& w);
+  void ScanInstalledContent();
   void WriteApp(StateWriter& w);
 
   std::string ControllersFingerprint();
@@ -105,6 +110,10 @@ class BladesModel {
   // lists, 0 while it's closed, and the game opened in it, 0 for the list.
   uint64_t achievements_xuid_ = 0;
   uint32_t achievements_title_ = 0;
+  // Manage Content (Home blade): whether it's open, and what it found the
+  // last time it looked (when it opened, and after a delete).
+  bool content_open_ = false;
+  std::vector<InstalledContent> installed_content_;
   // The gamer-picture download's progress last sent to the page, in tenths
   // of a percent, so Poll pushes as it moves.
   int gamer_pictures_progress_sent_ = -1;

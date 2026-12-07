@@ -114,6 +114,13 @@ class Emulator {
   // Folder files safe to remove without significant side effects are stored in.
   const std::filesystem::path& cache_root() const { return cache_root_; }
 
+  // Where what an installed package says of itself is kept, as
+  // <XUID>/<title ID>/<content type>/<package>.toml (its title's name, its
+  // description and publisher) and .png (its picture), for the dashboard's
+  // Manage Content. Under title_icons, which the dashboard reads pictures
+  // from. Empty without a storage root.
+  std::filesystem::path content_info_root() const;
+
   // Folder saved games go to when the save_root cvar is empty; empty keeps
   // them with the rest of the content. Set before Setup.
   const std::filesystem::path& default_save_root() const {
@@ -274,6 +281,16 @@ class Emulator {
     std::string installation_error_message_{};
 
     std::unique_ptr<ui::ImmediateTexture> icon_;
+
+    // What the package says of itself, kept once it's installed
+    // (content_info_root).
+    uint64_t xuid_ = 0;
+    uint32_t title_id_ = 0;
+    std::string title_name_{};
+    std::string description_{};
+    std::string publisher_{};
+    std::vector<uint8_t> thumbnail_{};
+    std::vector<uint8_t> title_thumbnail_{};
   };
 
   // Migrates data from content to content/xuid with respect to common data.
@@ -285,6 +302,9 @@ class Emulator {
   // Extract content of package to content specific directory.
   X_STATUS InstallContentPackage(const std::filesystem::path& path,
                                  ContentInstallEntry& installation_info);
+  // Keeps what an installed package says of itself (content_info_root), and
+  // its game's icon when the dashboard has none.
+  void SaveContentPackageInfo(const ContentInstallEntry& entry) const;
 
   // Extract content of zar package to desired directory.
   X_STATUS ExtractZarchivePackage(const std::filesystem::path& path,

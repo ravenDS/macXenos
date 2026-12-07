@@ -617,6 +617,51 @@ const tests = {
     expect(!legend.includes("Unlock") && !legend.includes("Lock"), `legend offers changes: ${legend}`);
   },
 
+  async "Manage Content lists packages by game, and deletes one on a second X"(page, base) {
+    await page.open(base, "#home/manage-content");
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    const title = "document.querySelector('.subblade h2')?.textContent";
+    const names = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
+    expect((await page.eval(title)) === "Installed content", `opened ${await page.eval(title)}`);
+    // Named games A to Z, then the one no one could name.
+    expect((await page.eval(names)) === "Call of Duty: Black Ops II | Halo 3 | Unknown game (584109C2)",
+      `games: ${await page.eval(names)}`);
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(title)) === "Call of Duty: Black Ops II", `game: ${await page.eval(title)}`);
+    expect((await page.eval(names)) === "Revolution | Uprising | Title Update 18", `items: ${await page.eval(names)}`);
+    // Each package's license mask, on its row and in the card.
+    const licenses = "[...document.querySelectorAll('.subblade .content-license')].map((e) => e.textContent).join(' | ')";
+    expect((await page.eval(licenses)) === "0x508 | 0x1 | 0x1", `licenses: ${await page.eval(licenses)}`);
+    const facts = "document.querySelector('.subblade .content-facts')?.textContent ?? ''";
+    expect((await page.eval(facts)).includes("License0x508"), `card: ${await page.eval(facts)}`);
+    expect((await page.eval(subLegend)).includes("Show in Finder"), `legend: ${await page.eval(subLegend)}`);
+    // The first X only arms.
+    await page.key("x");
+    expect((await page.eval(subLegend)).includes("Press X again to delete"), `legend: ${await page.eval(subLegend)}`);
+    expect((await page.eval(names)).startsWith("Revolution"), "deleted on the first X");
+    await page.key("x");
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect((await page.eval(names)) === "Uprising | Title Update 18", `after delete: ${await page.eval(names)}`);
+    // While a game runs it can only be looked at.
+    await page.eval(`import("/src/mock.ts").then(({ mockState }) => {
+      const state = mockState();
+      state.titleOpen = true;
+      state.installedContent = { editable: false, games: [{ id: "415608C3", name: "Call of Duty: Black Ops II", icon: "",
+        items: [{ key: "0000000000000000/415608C3/00000002/A", name: "Uprising", fileName: "A", type: 2,
+          xuid: "0000000000000000", size: 1, files: 1, description: "", publisher: "", license: null, icon: "" }] }] };
+      window.__xeniaReceive(JSON.stringify(state));
+    })`);
+    await page.eval("new Promise((r) => setTimeout(r, 200))");
+    expect(!(await page.eval(subLegend)).includes("Delete"), `legend while playing: ${await page.eval(subLegend)}`);
+    // A header that doesn't say.
+    expect((await page.eval(facts)).includes("LicenseNot recorded"), `card without a license: ${await page.eval(facts)}`);
+    expect((await page.eval(licenses)) === "", `license tag without a license: ${await page.eval(licenses)}`);
+    expect((await page.eval("document.querySelector('.subblade .menu-note')?.textContent") ?? "").startsWith("A game is running"),
+      "no note while a game runs");
+  },
+
   async "Volume steps with left and right on the controller"(page, base) {
     await page.open(base, "#audio/volume");
     await page.key("Enter");

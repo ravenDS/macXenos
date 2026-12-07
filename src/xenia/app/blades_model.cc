@@ -29,6 +29,7 @@
 #include "third_party/tomlplusplus/toml.hpp"
 #include "xenia/app/emulator_window.h"
 #include "xenia/app/game_library.h"
+#include "xenia/app/installed_content.h"
 #if XE_PLATFORM_MAC
 #include "xenia/app/controller_home_button_mac.h"
 #include "xenia/app/blades_overlay_mac.h"
@@ -1071,6 +1072,186 @@ void BladesModel::WriteAchievementEditor(StateWriter& w) {
   w.EndObject();
 }
 
+// --- Manage Content ----------------------------------------------------------
+
+namespace {
+// A file under `root` as the page asks for it under `prefix` (the overlay's
+// /title-icons/ and /content/): each part percent-encoded. Empty when it isn't
+// under `root`.
+std::string PageUrl(const std::filesystem::path& file,
+                    const std::filesystem::path& root,
+                    std::string_view prefix) {
+  std::error_code ec;
+  const std::filesystem::path relative =
+      std::filesystem::relative(file, root, ec);
+  if (ec || root.empty() || relative.empty() || *relative.begin() == "..") {
+    return {};
+  }
+  std::string url(prefix);
+  for (const char c : relative.generic_string()) {
+    const unsigned char byte = static_cast<unsigned char>(c);
+    if (std::isalnum(byte) || c == '-' || c == '_' || c == '.' || c == '~' ||
+        c == '/') {
+      url.push_back(c);
+    } else {
+      url += fmt::format("%{:02X}", byte);
+    }
+  }
+  return url;
+}
+}  // namespace
+
+void BladesModel::ScanInstalledContent() {
+  Emulator* emulator = window_.emulator();
+  installed_content_ = emulator
+                           ? ListInstalledContent(emulator->content_root(),
+                                                  emulator->content_info_root())
+                           : std::vector<InstalledContent>();
+}
+
+void BladesModel::WriteInstalledContent(StateWriter& w) {
+  Emulator* emulator = window_.emulator();
+  w.Key("installedContent");
+  if (!content_open_ || !emulator) {
+    w.Null();
+    return;
+  }
+  // Each game's name: the profiles' own record of it, the play history, what
+  // a package says, the game folders; its title ID when none knows it.
+  std::map<uint32_t, std::string> names;
+  auto learn = [&names](uint32_t title_id, const std::string& name) {
+    if (title_id && !name.empty()) {
+      names.try_emplace(title_id, name);
+    }
+  };
+  if (kernel::KernelState* kernel = emulator->kernel_state()) {
+    auto* profiles = kernel->xam_state()->profile_manager();
+    auto* tracker = kernel->xam_state()->user_tracker();
+    for (uint8_t slot = 0; profiles && tracker && slot < XUserMaxUserCount;
+         ++slot) {
+      if (auto* profile = profiles->GetProfile(slot)) {
+        for (const auto& title : tracker->GetPlayedTitles(profile->xuid())) {
+          learn(title.id, GpdText(title.title_name));
+        }
+      }
+    }
+  }
+  for (const RecentTitleEntry& entry : window_.recently_launched_titles_) {
+    learn(entry.title_id, entry.title_name);
+  }
+  for (const InstalledContent& content : installed_content_) {
+    learn(content.title_id, content.title_name);
+  }
+  for (const GameLibrary::Game& game : window_.game_library().games()) {
+    learn(game.title_id, game.name);
+  }
+
+  // By game: games A to Z, then those no one could name by title ID; each
+  // game's content by kind (downloads, then updates, ...), then by name.
+  std::map<uint32_t, std::vector<const InstalledContent*>> by_title;
+  for (const InstalledContent& content : installed_content_) {
+    by_title[content.title_id].push_back(&content);
+  }
+  auto lower = [](std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return char(std::tolower(c)); });
+    return text;
+  };
+  std::vector<uint32_t> order;
+  for (const auto& [title_id, items] : by_title) {
+    order.push_back(title_id);
+  }
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+    const auto name_a = names.find(a);
+    const auto name_b = names.find(b);
+    const bool known_a = name_a != names.end();
+    const bool known_b = name_b != names.end();
+    if (known_a != known_b) {
+      return known_a;
+    }
+    return known_a ? lower(name_a->second) < lower(name_b->second) : a < b;
+  });
+
+  const std::filesystem::path icon_root =
+      window_.TitleIconPath(0).parent_path();
+  w.StartObject();
+  // Deleting waits until no game runs: a game may have the package open.
+  w.Key("editable");
+  w.Bool(!emulator->is_title_open());
+  w.Key("games");
+  w.StartArray();
+  for (const uint32_t title_id : order) {
+    auto& items = by_title[title_id];
+    std::stable_sort(items.begin(), items.end(),
+                     [&](const InstalledContent* a, const InstalledContent* b) {
+                       if (a->content_type != b->content_type) {
+                         return a->content_type < b->content_type;
+                       }
+                       return lower(a->display_name.empty() ? a->file_name
+                                                            : a->display_name) <
+                              lower(b->display_name.empty() ? b->file_name
+                                                            : b->display_name);
+                     });
+    const auto name = names.find(title_id);
+    std::error_code ec;
+    const std::filesystem::path icon = window_.TitleIconPath(title_id);
+    w.StartObject();
+    w.Key("id");
+    w.String(fmt::format("{:08X}", title_id).c_str());
+    w.Key("name");
+    w.String(name != names.end() ? name->second.c_str() : "");
+    w.Key("icon");
+    w.String(std::filesystem::exists(icon, ec)
+                 ? PageUrl(icon, icon_root, "/title-icons/").c_str()
+                 : "");
+    w.Key("items");
+    w.StartArray();
+    for (const InstalledContent* content : items) {
+      // Its picture: kept at install (under title_icons) or a game's.
+      std::string picture;
+      if (!content->thumbnail.empty()) {
+        picture = PageUrl(content->thumbnail, icon_root, "/title-icons/");
+        if (picture.empty()) {
+          picture = PageUrl(content->thumbnail, emulator->content_root(),
+                            "/content/");
+        }
+      }
+      w.StartObject();
+      w.Key("key");
+      w.String(content->key().c_str());
+      w.Key("name");
+      w.String(content->display_name.c_str());
+      w.Key("fileName");
+      w.String(content->file_name.c_str());
+      w.Key("type");
+      w.Uint(content->content_type);
+      w.Key("xuid");
+      w.String(fmt::format("{:016X}", content->xuid).c_str());
+      w.Key("size");
+      w.Uint64(content->size);
+      w.Key("files");
+      w.Uint(content->file_count);
+      w.Key("description");
+      w.String(content->description.c_str());
+      w.Key("publisher");
+      w.String(content->publisher.c_str());
+      w.Key("license");
+      if (content->license_mask) {
+        w.Uint(*content->license_mask);
+      } else {
+        w.Null();
+      }
+      w.Key("icon");
+      w.String(picture.c_str());
+      w.EndObject();
+    }
+    w.EndArray();
+    w.EndObject();
+  }
+  w.EndArray();
+  w.EndObject();
+}
+
 // --- Gamer pictures ------------------------------------------------------------
 
 std::filesystem::path BladesModel::ProfileFolder(uint64_t xuid) {
@@ -1325,6 +1506,7 @@ std::string BladesModel::BuildStateJson() {
   WriteMusicPlayer(w);
   WriteProfiles(w);
   WriteAchievementEditor(w);
+  WriteInstalledContent(w);
   WriteApp(w);
   w.EndObject();
   last_controllers_ = ControllersFingerprint();
@@ -1591,6 +1773,45 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
             float(std::clamp(message["value"].GetDouble(), 0.0, 1.0)));
       }
     }
+    return Result::kPush;
+  }
+
+  // Manage Content (Home blade).
+  if (op == "contentOpen" || op == "contentClose" || op == "contentReveal" ||
+      op == "contentDelete") {
+    if (op == "contentOpen") {
+      content_open_ = true;
+      ScanInstalledContent();
+      return Result::kPush;
+    }
+    if (op == "contentClose") {
+      content_open_ = false;
+      installed_content_.clear();
+      return Result::kPush;
+    }
+    if (!emulator) {
+      return Result::kNone;
+    }
+    const auto content = FindInstalledContent(emulator->content_root(),
+                                              emulator->content_info_root(),
+                                              string_member("key"));
+    if (!content) {
+      XELOGW("Blades: no installed content {}", string_member("key"));
+      ScanInstalledContent();
+      return Result::kPush;
+    }
+    if (op == "contentReveal") {
+      LaunchFileExplorer(content->path);
+      return Result::kNone;
+    }
+    // A running game may have the package open.
+    if (emulator->is_title_open()) {
+      XELOGW("Blades: content can't be deleted while a game runs");
+      return Result::kPush;
+    }
+    DeleteInstalledContent(emulator->content_root(),
+                           emulator->content_info_root(), *content);
+    ScanInstalledContent();
     return Result::kPush;
   }
 

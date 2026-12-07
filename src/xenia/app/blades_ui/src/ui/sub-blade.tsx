@@ -26,7 +26,13 @@ import { playSound } from "./sound";
 
 // --- Which one is open ------------------------------------------------------------
 
-export type SubBladeId = "all-games" | "game-folders" | "gamer-picture" | "achievements" | "acknowledgements";
+export type SubBladeId =
+  | "all-games"
+  | "game-folders"
+  | "gamer-picture"
+  | "achievements"
+  | "manage-content"
+  | "acknowledgements";
 
 let openId: SubBladeId | null = null;
 const listeners = new Set<() => void>();

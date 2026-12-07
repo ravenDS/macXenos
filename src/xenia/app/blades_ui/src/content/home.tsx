@@ -2,6 +2,7 @@ import type { BladeDef } from "../ui/blade";
 import type { MenuItem } from "../ui/blade-menu";
 import { AppIcon } from "../ui/app-icon";
 import { openAllGames } from "../ui/all-games";
+import { openManageContent } from "../ui/manage-content";
 import { openFolderEditor } from "../ui/folder-editor";
 import { ScanProgress } from "../ui/scan-progress";
 import { send, useNative, type NativeState } from "../native";
@@ -219,6 +220,14 @@ export function home(state: NativeState): BladeDef {
       heading: t("home.install"),
       detail: <p>{t("home.install.detail")}</p>,
       onSelect: () => send({ op: "installContent" })
+    },
+    {
+      id: "manage-content",
+      label: t("home.manageContent"),
+      glyph: "blocks",
+      heading: t("home.manageContent"),
+      detail: <p>{t("home.manageContent.detail")}</p>,
+      onSelect: openManageContent
     },
   );
 

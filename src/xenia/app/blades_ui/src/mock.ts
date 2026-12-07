@@ -1,6 +1,14 @@
 import cvars from "./mock-cvars.json";
 import { keptByResetAll } from "./content/advanced";
-import type { Achievement, AchievementEditor, Cvar, CvarName, NativeMessage, NativeState } from "./native";
+import type {
+  Achievement,
+  AchievementEditor,
+  Cvar,
+  CvarName,
+  InstalledContentGame,
+  NativeMessage,
+  NativeState
+} from "./native";
 
 /* A stand-in for the app, for `npm run dev` in a browser. mock-cvars.json is
    every config setting with its source default (regenerate it from the
@@ -114,6 +122,7 @@ export function mockState(): NativeState {
       site: "DeckThemes"
     },
     achievementEditor: null,
+    installedContent: null,
     profiles: [
       {
         xuid: "E030000012345678",
@@ -282,6 +291,77 @@ function mockEditor(state: NativeState, xuid: string, titleId: string): Achievem
   };
 }
 
+// --- Manage Content's stand-in ----------------------------------------------------
+// A few games' packages, kept here so deletes last for the session: two
+// named games, one no one could name, and a pack that belongs to a profile.
+
+const ALL = "0000000000000000";
+const item = (
+  titleId: string,
+  type: number,
+  fileName: string,
+  name: string,
+  size: number,
+  extra: Partial<InstalledContentGame["items"][number]> = {}
+): InstalledContentGame["items"][number] => ({
+  key: `${extra.xuid ?? ALL}/${titleId}/${type.toString(16).toUpperCase().padStart(8, "0")}/${fileName}`,
+  name,
+  fileName,
+  type,
+  xuid: ALL,
+  size,
+  files: 3,
+  description: "",
+  publisher: "",
+  license: 0x1,
+  icon: "",
+  ...extra
+});
+
+let mockContent: InstalledContentGame[] = [
+  {
+    id: "415608C3",
+    name: "Call of Duty: Black Ops II",
+    icon: "/macxenos-icon-dark.webp",
+    items: [
+      item("415608C3", 0x2, "0D8F96E8C6B3D7E4F1A2", "Revolution", 1_480_000_000, {
+        description: "Four new multiplayer maps, a new Zombies map and the Peacekeeper SMG.",
+        publisher: "Activision",
+        license: 0x508,
+        icon: "/gamer-pictures/bullet.png",
+        files: 42
+      }),
+      item("415608C3", 0x2, "0D8F96E8C6B3D7E4F1A3", "Uprising", 1_620_000_000, { files: 38 }),
+      item("415608C3", 0xb0000, "TU_16L61V6_0000014000000.00000.00", "Title Update 18", 88_400_000, { files: 1 })
+    ]
+  },
+  {
+    id: "4D5307E6",
+    name: "Halo 3",
+    icon: "",
+    items: [
+      item("4D5307E6", 0x2, "8F0C4E2A1B5D6C7E9F00", "Mythic Map Pack", 412_000_000, {
+        xuid: "E030000012345678",
+        key: "E030000012345678/4D5307E6/00000002/8F0C4E2A1B5D6C7E9F00",
+        publisher: "Microsoft Game Studios",
+        license: 0xffffffff,
+        icon: "/gamer-pictures/ancientwarrior.png"
+      })
+    ]
+  },
+  {
+    id: "584109C2",
+    name: "",
+    icon: "",
+    items: [item("584109C2", 0x9000, "AVATAR01", "Retro Helmet", 524_288, { files: 2, license: null })]
+  }
+];
+
+const mockInstalledContent = (state: NativeState) => ({
+  editable: !state.titleOpen,
+  games: mockContent.map((game) => ({ ...game, items: [...game.items] }))
+});
+
 export function mockApply(state: NativeState, message: NativeMessage): NativeState {
   switch (message.op) {
     case "profilePicture":
@@ -380,6 +460,18 @@ export function mockApply(state: NativeState, message: NativeMessage): NativeSta
       );
       return { ...state, achievementEditor: mockEditor(state, editor.xuid, editor.title?.id ?? "") };
     }
+    case "contentOpen":
+      return { ...state, installedContent: mockInstalledContent(state) };
+    case "contentClose":
+      return { ...state, installedContent: null };
+    case "contentReveal":
+      return state;
+    case "contentDelete":
+      if (state.titleOpen) return state;
+      mockContent = mockContent
+        .map((game) => ({ ...game, items: game.items.filter((i) => i.key !== message.key) }))
+        .filter((game) => game.items.length);
+      return { ...state, installedContent: mockInstalledContent(state) };
     case "profileSignIn":
       return {
         ...state,
