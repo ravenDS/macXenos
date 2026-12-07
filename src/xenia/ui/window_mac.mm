@@ -10,6 +10,7 @@
 #include "xenia/ui/window_mac.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 #import <AppKit/AppKit.h>
@@ -121,6 +122,27 @@ static void ShowMacAboutPanel() {
 }
 - (void)windowDidResize:(NSNotification*)notification {
   window_->HandleResize();
+}
+- (void)windowDidMove:(NSNotification*)notification {
+  window_->HandleMove();
+}
+- (void)windowWillEnterFullScreen:(NSNotification*)notification {
+  window_->HandleFullscreenTransitionStart(true);
+}
+- (void)windowDidEnterFullScreen:(NSNotification*)notification {
+  window_->HandleFullscreenTransitionEnd(true);
+}
+- (void)windowDidFailToEnterFullScreen:(NSWindow*)window {
+  window_->HandleFullscreenTransitionFailed(true);
+}
+- (void)windowWillExitFullScreen:(NSNotification*)notification {
+  window_->HandleFullscreenTransitionStart(false);
+}
+- (void)windowDidExitFullScreen:(NSNotification*)notification {
+  window_->HandleFullscreenTransitionEnd(false);
+}
+- (void)windowDidFailToExitFullScreen:(NSWindow*)window {
+  window_->HandleFullscreenTransitionFailed(false);
 }
 - (void)windowWillClose:(NSNotification*)notification {
   window_->HandleNativeClose();
@@ -626,12 +648,10 @@ bool MacWindow::OpenImpl() {
     [window setTitle:[NSString stringWithUTF8String:std::string(GetTitle())
                                                         .c_str()]];
     [window setReleasedWhenClosed:NO];
-    // Bring-up: don't let macOS restore the previous session's window state. If
-    // the app quit while in a fullscreen Space, state restoration relaunches it
-    // fullscreen (independent of cvars::fullscreen, whose apply is gated off) —
-    // annoying while iterating. Disabling restoration makes launch always
-    // windowed; the fullscreen toggle / green button still work. TODO: revert
-    // before upstream.
+    // macOS doesn't restore the previous session's window: whether the app
+    // starts in full screen is the fullscreen setting's ("Start in full
+    // screen") alone, and a relaunch places the window itself
+    // (SetInitialPlacement).
     [window setRestorable:NO];
     // Permit native (Spaces) fullscreen so the cross-platform fullscreen toggle
     // and the green title-bar button work; see ApplyNewFullscreen.
@@ -645,7 +665,31 @@ bool MacWindow::OpenImpl() {
         [[XeniaWindowDelegate alloc] initWithWindow:this];
     [window setDelegate:delegate];
 
-    [window center];
+    // Where a relaunch's previous process had its window, when that's still
+    // on a screen; otherwise centred.
+    bool placed = false;
+    if (initial_placement_.valid && initial_placement_.width > 0 &&
+        initial_placement_.height > 0) {
+      const NSRect placed_content = NSMakeRect(
+          CGFloat(initial_placement_.x), CGFloat(initial_placement_.y),
+          CGFloat(initial_placement_.width),
+          CGFloat(initial_placement_.height));
+      for (NSScreen* screen in [NSScreen screens]) {
+        const NSRect overlap =
+            NSIntersectionRect(placed_content, [screen visibleFrame]);
+        if (overlap.size.width >= 64 && overlap.size.height >= 64) {
+          placed = true;
+          break;
+        }
+      }
+      if (placed) {
+        [window setFrame:[window frameRectForContentRect:placed_content]
+                 display:NO];
+      }
+    }
+    if (!placed) {
+      [window center];
+    }
     [window makeKeyAndOrderFront:nil];
     // Bring the whole app to the foreground, not just order this window within
     // it. On a self-relaunch (posix_spawn from the prior instance, used by the
@@ -681,6 +725,7 @@ bool MacWindow::OpenImpl() {
     cursor_timer_ = (__bridge_retained void*)cursor_timer;
 
     UpdateSizeFromView();
+    UpdatePlacement();
     OnSurfaceChanged(true);
   }
   return true;
@@ -722,8 +767,55 @@ void MacWindow::ApplyNewFullscreen() {
   bool native_fullscreen =
       ([window styleMask] & NSWindowStyleMaskFullScreen) != 0;
   if (native_fullscreen != IsFullscreen()) {
+    {
+      // As requested, before macOS starts the transition.
+      std::lock_guard<std::mutex> lock(placement_mutex_);
+      placement_.fullscreen = IsFullscreen();
+    }
+    XELOGI("Full screen: asking macOS to {} full screen",
+           IsFullscreen() ? "enter" : "leave");
+    [window toggleFullScreen:nil];
+    fullscreen_checks_ = 0;
+    CheckFullscreenLater();
+  }
+}
+
+void MacWindow::CheckFullscreenLater() {
+  const std::weak_ptr<bool> alive = alive_;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   if (!alive.expired()) {
+                     CheckFullscreen();
+                   }
+                 });
+}
+
+void MacWindow::CheckFullscreen() {
+  NSWindow* window = (__bridge NSWindow*)window_;
+  if (!window || app_context().HasQuitFromUIThread()) {
+    return;
+  }
+  const bool native_fullscreen =
+      ([window styleMask] & NSWindowStyleMaskFullScreen) != 0;
+  if (!fullscreen_transition_ && native_fullscreen == IsFullscreen()) {
+    return;
+  }
+  if (++fullscreen_checks_ > 6) {
+    XELOGW("Full screen: macOS didn't {} full screen; giving up",
+           IsFullscreen() ? "enter" : "leave");
+    if (!fullscreen_transition_) {
+      OnDesiredFullscreenUpdate(native_fullscreen);
+      std::lock_guard<std::mutex> lock(placement_mutex_);
+      placement_.fullscreen = native_fullscreen;
+    }
+    return;
+  }
+  if (!fullscreen_transition_) {
+    XELOGW("Full screen: still {}, asking macOS again",
+           native_fullscreen ? "in full screen" : "windowed");
     [window toggleFullScreen:nil];
   }
+  CheckFullscreenLater();
 }
 
 void MacWindow::SetDesiredLogicalSizeImpl() {
@@ -766,6 +858,7 @@ void MacWindow::SetDesiredLogicalSizeImpl() {
     [window center];
     UpdateSizeFromView();
     applying_desired_size_ = false;
+    UpdatePlacement();
   }
 }
 
@@ -858,15 +951,76 @@ void MacWindow::UpdateSizeFromView() {
   // is kManual (matching window_gtk.cc / window_win.cc) and persists the size to
   // window_size_x/y. A programmatic auto-size (SetDesiredLogicalSizeImpl) is not
   // a user action, so report it as non-manual to avoid clobbering those cvars.
-  WindowResizeAction action = applying_desired_size_
-                                  ? WindowResizeAction::kAutoMaximize
-                                  : WindowResizeAction::kManual;
+  // A full-screen transition's resizes aren't the user's either.
+  WindowResizeAction action =
+      applying_desired_size_ || fullscreen_transition_
+          ? WindowResizeAction::kAutoMaximize
+          : WindowResizeAction::kManual;
   OnActualSizeUpdate(physical_width, physical_height, action,
                      destruction_receiver);
 }
 
 void MacWindow::HandleResize() {
   UpdateSizeFromView();
+  UpdatePlacement();
+}
+
+void MacWindow::HandleMove() { UpdatePlacement(); }
+
+void MacWindow::HandleFullscreenTransitionStart(bool entering) {
+  XELOGI("Full screen: {}", entering ? "entering" : "leaving");
+  fullscreen_transition_ = true;
+  // The common Window learns of it now, also when macOS started it, so
+  // IsFullscreen is right from the start and the transition's resizes aren't
+  // kept as the user's window size (OnActualSizeUpdate).
+  OnDesiredFullscreenUpdate(entering);
+  std::lock_guard<std::mutex> lock(placement_mutex_);
+  placement_.fullscreen = entering;
+}
+
+void MacWindow::HandleFullscreenTransitionEnd(bool fullscreen) {
+  XELOGI("Full screen: {}", fullscreen ? "in full screen" : "windowed");
+  OnDesiredFullscreenUpdate(fullscreen);
+  {
+    std::lock_guard<std::mutex> lock(placement_mutex_);
+    placement_.fullscreen = fullscreen;
+  }
+  // The size it has now is still the transition's doing.
+  UpdateSizeFromView();
+  fullscreen_transition_ = false;
+  // Back in a window, where it was before.
+  UpdatePlacement();
+}
+
+void MacWindow::HandleFullscreenTransitionFailed(bool entering) {
+  // Still wanted: CheckFullscreen asks again shortly, and settles for the
+  // window as it is if macOS keeps refusing.
+  XELOGW("Full screen: macOS couldn't {} full screen",
+         entering ? "enter" : "leave");
+  fullscreen_transition_ = false;
+  UpdateSizeFromView();
+  UpdatePlacement();
+  CheckFullscreenLater();
+}
+
+void MacWindow::UpdatePlacement() {
+  NSWindow* window = (__bridge NSWindow*)window_;
+  if (!window || fullscreen_transition_ ||
+      ([window styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+    return;
+  }
+  const NSRect content = [window contentRectForFrameRect:[window frame]];
+  std::lock_guard<std::mutex> lock(placement_mutex_);
+  placement_.valid = true;
+  placement_.x = int32_t(std::lround(content.origin.x));
+  placement_.y = int32_t(std::lround(content.origin.y));
+  placement_.width = int32_t(std::lround(content.size.width));
+  placement_.height = int32_t(std::lround(content.size.height));
+}
+
+MacWindow::Placement MacWindow::GetPlacement() const {
+  std::lock_guard<std::mutex> lock(placement_mutex_);
+  return placement_;
 }
 
 void MacWindow::HandleKeyEvent(void* ns_event, bool is_down) {

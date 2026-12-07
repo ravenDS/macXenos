@@ -48,11 +48,11 @@ bool RelaunchWithTarget(const std::string& target_path,
   // Rebuild argv: keep argv[0] and all original flags, drop any prior
   // positional path or --target (we supply a fresh one) and the per-launch
   // loader-data flags (a title-to-title chain must not inherit the previous
-  // hop's launch data), then append the new --target and the extra args last
-  // so they win.
+  // hop's launch data) and window placement, then append the new --target
+  // and the extra args last so they win.
   static const char* const kPerLaunchFlags[] = {
-      "--target", "--relaunch_module", "--launch_flags", "--launch_data",
-      "--log_append",
+      "--target",      "--relaunch_module", "--launch_flags",
+      "--launch_data", "--log_append",      "--relaunch_window",
   };
   std::vector<char*> new_argv;
   new_argv.push_back(g_saved_argv[0]);

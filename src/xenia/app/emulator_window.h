@@ -11,6 +11,7 @@
 #define XENIA_APP_EMULATOR_WINDOW_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "xenia/app/profile_dialogs.h"
@@ -129,6 +130,9 @@ class EmulatorWindow {
   void UpdateTitle();
   void SetFullscreen(bool fullscreen);
   void ToggleFullscreen();
+  // A game has started (Emulator::on_launch), its window sized for it: full
+  // screen when `fullscreen` (window_guest_resolution_mode = "fullscreen").
+  void OnGameStarted(bool fullscreen);
   void SetInitializingShaderStorage(bool initializing);
 
   void TakeScreenshot();
@@ -310,6 +314,10 @@ class EmulatorWindow {
   // Persist config + host shader cache before a re-exec relaunch (macOS
   // lifecycle controls), mirroring the OnDestroy pre-quick_exit flush.
   void FlushBeforeRelaunch();
+  // The --relaunch_window argument that has the next process open its window
+  // as this one is: where it is, and whether it's in full screen. Safe off the
+  // UI thread. macOS only, as relaunching is.
+  std::string RelaunchWindowArg() const;
   // Re-boot the last-loaded media in a pristine process (re-exec). Used by the
   // Reboot/Start lifecycle controls; no-op if no media has been loaded. When
   // warm, finalizes the shader/pipeline storage first so the relaunch boots
@@ -368,6 +376,10 @@ class EmulatorWindow {
   void ClearDialogs();
 
   Emulator* emulator_;
+  // Whether the previous process's window was in full screen, when this
+  // process is its relaunch (relaunch_window, macOS); the fullscreen setting
+  // decides otherwise.
+  std::optional<bool> relaunch_fullscreen_;
   // Absolute path of the last media that successfully launched; persists across
   // a Stop so Start/Reboot can re-boot it. Empty until something is loaded.
   std::filesystem::path last_media_path_;

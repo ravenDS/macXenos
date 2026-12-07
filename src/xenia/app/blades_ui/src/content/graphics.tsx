@@ -68,7 +68,8 @@ const HIDE_CURSOR: Option[] = [
 const WINDOW_SIZING: Option[] = [
   { value: "scaled", get label() { return t("graphics.gameSize"); }, get short() { return t("graphics.gameSize"); } },
   { value: "actual", get label() { return t("graphics.exactPixels"); }, get short() { return t("graphics.exact"); } },
-  { value: "off", get label() { return t("graphics.keepMySize"); }, get short() { return t("graphics.keep"); } }
+  { value: "off", get label() { return t("graphics.keepMySize"); }, get short() { return t("graphics.keep"); } },
+  { value: "fullscreen", get label() { return t("graphics.fullScreen"); }, get short() { return t("graphics.fullScreen"); } }
 ];
 
 export function graphics(state: NativeState): BladeDef {
@@ -339,7 +340,7 @@ export function graphics(state: NativeState): BladeDef {
           <p>{t("graphics.screen.detail")}</p>
           <Check name="present_letterbox" label={t("graphics.screen.letterbox")} />
           <Check name="postprocess_dither" label={t("graphics.screen.dither")} />
-          <Check name="fullscreen" label={t("graphics.startInFullScreen")} />
+          <Check name="fullscreen" label={t("graphics.startAppInFullScreen")} />
           <p className="pref-group">{t("graphics.windowSize.heading")}</p>
           <Options name="window_guest_resolution_mode" title={t("graphics.windowSize")} options={WINDOW_SIZING} />
           <NextLaunchNote names={["window_guest_resolution_mode"]} />

@@ -928,8 +928,10 @@ void EmulatorApp::EmulatorThread() {
       ui::Window* window =
           emulator_window_ ? emulator_window_->window() : nullptr;
       gpu::GraphicsSystem* graphics_system = emulator_->graphics_system();
-      if (mode != ui::GuestResolutionWindowMode::kOff && window &&
-          graphics_system) {
+      const bool fullscreen =
+          mode == ui::GuestResolutionWindowMode::kFullscreen;
+      if (mode != ui::GuestResolutionWindowMode::kOff && !fullscreen &&
+          window && graphics_system) {
         auto [guest_width, guest_height] = graphics_system->GetResolution();
         if (guest_width && guest_height) {
           uint32_t logical_width = guest_width;
@@ -948,6 +950,7 @@ void EmulatorApp::EmulatorThread() {
           window->SetDesiredLogicalSize(logical_width, logical_height);
         }
       }
+      emulator_window_->OnGameStarted(fullscreen);
     });
     emulator_thread_event_->Set();
   });

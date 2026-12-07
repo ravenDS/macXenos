@@ -24,8 +24,10 @@ DEFINE_string(
     "'scaled' (window logical/point size equals the guest resolution; on a "
     "HiDPI display the backing store is larger by the scale factor), 'actual' "
     "(window physical pixel size equals the guest resolution - true 1:1, a "
-    "smaller window on HiDPI), or 'off' (keep the window_size_x/y size). "
-    "Currently implemented on macOS only.",
+    "smaller window on HiDPI), 'off' (keep the window_size_x/y size), or "
+    "'fullscreen' (full screen, also when the title launches another of its "
+    "executables; the window keeps its size for when it leaves full screen). "
+    "Sizing is currently implemented on macOS only.",
     "UI");
 
 namespace xe {
@@ -38,6 +40,9 @@ GuestResolutionWindowMode ParseGuestResolutionWindowMode(
   }
   if (value == "actual") {
     return GuestResolutionWindowMode::kActual;
+  }
+  if (value == "fullscreen") {
+    return GuestResolutionWindowMode::kFullscreen;
   }
   if (value != "scaled") {
     XELOGW("Unknown window_guest_resolution_mode '{}', falling back to 'scaled'",

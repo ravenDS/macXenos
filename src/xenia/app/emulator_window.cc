@@ -11,6 +11,7 @@
 #include "xenia/app/app_version.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -94,8 +95,18 @@ DECLARE_string(readback_resolve);
 
 DECLARE_bool(readback_memexport);
 
-DEFINE_bool(fullscreen, false, "Whether to launch the emulator in fullscreen.",
+DEFINE_bool(fullscreen, false,
+            "Whether macXenos opens in full screen (Start app in full screen).",
             "Display");
+// Set by macXenos itself on a relaunch (another game, Reboot, a game starting
+// another of its executables), so the new process's window opens as the old
+// one was. Not saved.
+DEFINE_transient_string(
+    relaunch_window, "",
+    "The previous process's window, for a relaunch: 'fullscreen' or "
+    "'windowed', then optionally ',x,y,width,height', its content area in "
+    "screen points.",
+    "Display");
 
 DEFINE_bool(controller_hotkeys, false, "Hotkeys for Xbox and PS controllers.",
             "General");
@@ -250,6 +261,52 @@ constexpr std::string_view kBaseTitle = "macXenos";
 constexpr std::string_view kPublicRepositoryUrl =
     "https://github.com/bourbonicfisky/macXenos";
 
+#if XE_PLATFORM_MAC
+namespace {
+// relaunch_window: "fullscreen" or "windowed", then optionally
+// ",x,y,width,height". False when it's neither; `placement.valid` only with a
+// usable rectangle.
+bool ParseRelaunchWindow(std::string_view text,
+                         ui::MacWindow::Placement& placement) {
+  placement = {};
+  const size_t comma = text.find(',');
+  const std::string_view mode = text.substr(0, comma);
+  if (mode == "fullscreen") {
+    placement.fullscreen = true;
+  } else if (mode != "windowed") {
+    return false;
+  }
+  if (comma == std::string_view::npos) {
+    return true;
+  }
+  int32_t values[4] = {};
+  std::string_view rest = text.substr(comma + 1);
+  for (int i = 0; i < 4; ++i) {
+    const size_t end = rest.find(',');
+    if ((end == std::string_view::npos) != (i == 3)) {
+      return true;
+    }
+    const std::string_view field = rest.substr(0, end);
+    const auto [last, error] =
+        std::from_chars(field.data(), field.data() + field.size(), values[i]);
+    if (error != std::errc() || last != field.data() + field.size()) {
+      return true;
+    }
+    rest = end == std::string_view::npos ? std::string_view()
+                                         : rest.substr(end + 1);
+  }
+  if (values[2] > 0 && values[3] > 0) {
+    placement.valid = true;
+    placement.x = values[0];
+    placement.y = values[1];
+    placement.width = values[2];
+    placement.height = values[3];
+  }
+  return true;
+}
+}  // namespace
+#endif  // XE_PLATFORM_MAC
+
 EmulatorWindow::EmulatorWindow(Emulator* emulator,
                                ui::WindowedAppContext& app_context,
                                uint32_t width, uint32_t height)
@@ -387,11 +444,20 @@ void EmulatorWindow::OnEmulatorInitialized() {
   // Set the initial lifecycle item enable-state now that the menu is live.
   UpdateLifecycleMenuState();
   // When the user can see that the emulator isn't initializing anymore (the
-  // menu isn't disabled), enter fullscreen if requested.
-  // Metal-backend bring-up: auto-fullscreen-on-launch is disabled because the
-  // config persists fullscreen=true on exit, making it impossible to escape while
-  // iterating. Toggle fullscreen manually instead. TODO: revert before upstream.
-  if (false && cvars::fullscreen) {
+  // menu isn't disabled), enter fullscreen if requested. Going in and out of
+  // full screen while playing doesn't change the setting (SetFullscreen).
+  // A relaunch carries on as the previous process's window was; otherwise the
+  // fullscreen setting ("Start in full screen") decides.
+  bool start_fullscreen = cvars::fullscreen;
+  const char* why = "Start app in full screen";
+#if XE_PLATFORM_MAC
+  if (relaunch_fullscreen_.has_value()) {
+    start_fullscreen = *relaunch_fullscreen_;
+    why = "as the previous process's window was";
+  }
+#endif  // XE_PLATFORM_MAC
+  XELOGI("Full screen at start: {} ({})", start_fullscreen ? "yes" : "no", why);
+  if (start_fullscreen) {
     SetFullscreen(true);
   }
 
@@ -782,9 +848,7 @@ bool EmulatorWindow::Initialize() {
           }
           extra_args.push_back("--launch_data=" + hex);
         }
-        if (window_->IsFullscreen()) {
-          extra_args.push_back("--fullscreen=true");
-        }
+        extra_args.push_back(RelaunchWindowArg());
 
         FlushBeforeRelaunch();
         xe::ui::RelaunchWithTarget(host_path, extra_args);
@@ -988,6 +1052,26 @@ bool EmulatorWindow::Initialize() {
   window_->SetMainMenuEnabled(false);
 
   UpdateTitle();
+
+#if XE_PLATFORM_MAC
+  // A relaunch opens the window where the previous process had it, and goes
+  // to full screen if that one was (OnEmulatorInitialized).
+  if (!cvars::relaunch_window.empty()) {
+    XELOGI("Relaunched with window '{}'", cvars::relaunch_window);
+    ui::MacWindow::Placement placement;
+    if (ParseRelaunchWindow(cvars::relaunch_window, placement)) {
+      relaunch_fullscreen_ = placement.fullscreen;
+      if (placement.valid) {
+        static_cast<ui::MacWindow*>(window_.get())
+            ->SetInitialPlacement(placement);
+        window_->SetDesiredLogicalSize(uint32_t(placement.width),
+                                       uint32_t(placement.height));
+      }
+    } else {
+      XELOGW("Ignoring relaunch_window '{}'", cvars::relaunch_window);
+    }
+  }
+#endif  // XE_PLATFORM_MAC
 
   if (!window_->Open()) {
     XELOGE("Failed to open the platform window");
@@ -1593,7 +1677,8 @@ void EmulatorWindow::RelaunchLastTitle(bool warm) {
   }
   // A user-driven relaunch starts a fresh title-relaunch chain.
   unsetenv("XENIA_TITLE_RELAUNCH_HOPS");
-  xe::ui::RelaunchWithTarget(xe::path_to_utf8(last_media_path_));
+  xe::ui::RelaunchWithTarget(xe::path_to_utf8(last_media_path_),
+                             {RelaunchWindowArg()});
   // RelaunchWithTarget only returns on failure.
   XELOGE("Relaunch failed; staying in the current state.");
 #else
@@ -1620,6 +1705,23 @@ void EmulatorWindow::UpdateLifecycleMenuState() {
     window_->CompleteMainMenuItemsUpdate();
   }
 }
+
+#if XE_PLATFORM_MAC
+std::string EmulatorWindow::RelaunchWindowArg() const {
+  // GetPlacement may be read off the UI thread (a title launching another of
+  // its executables relaunches from a host thread).
+  const ui::MacWindow::Placement placement =
+      static_cast<const ui::MacWindow*>(window_.get())->GetPlacement();
+  const char* mode = placement.fullscreen ? "fullscreen" : "windowed";
+  std::string arg =
+      placement.valid
+          ? fmt::format("--relaunch_window={},{},{},{},{}", mode, placement.x,
+                        placement.y, placement.width, placement.height)
+          : fmt::format("--relaunch_window={}", mode);
+  XELOGI("Relaunch: carrying the window over ({})", arg);
+  return arg;
+}
+#endif  // XE_PLATFORM_MAC
 
 void EmulatorWindow::FlushBeforeRelaunch() {
   // Quiesce the guest FIRST. graphics_system->Pause() below waits on the
@@ -1945,8 +2047,9 @@ void EmulatorWindow::SetFullscreen(bool fullscreen_) {
     return;
   }
 
-  OVERRIDE_bool(fullscreen, fullscreen_);
-
+  // Only the window: the fullscreen setting is "Start in full screen", which
+  // the user sets in Graphics, so going in and out of full screen while
+  // playing leaves it as it is.
   window_->SetFullscreen(fullscreen_);
   window_->SetCursorVisibility(fullscreen_
                                    ? ui::Window::CursorVisibility::kAutoHidden
@@ -1955,6 +2058,16 @@ void EmulatorWindow::SetFullscreen(bool fullscreen_) {
 
 void EmulatorWindow::ToggleFullscreen() {
   SetFullscreen(!window_->IsFullscreen());
+}
+
+void EmulatorWindow::OnGameStarted(bool fullscreen) {
+  // Also in a game's next executable (415608C3 launches default_mp.xex from
+  // default.xex), which on macOS runs in a new process.
+  XELOGI("Game started: {}",
+         fullscreen ? "full screen" : "full screen state left as it is");
+  if (fullscreen) {
+    SetFullscreen(true);
+  }
 }
 
 // --- Preferences (the blades) ------------------------------------------------
@@ -2881,7 +2994,8 @@ xe::X_STATUS EmulatorWindow::RunTitle(
     FlushBeforeRelaunch();
     unsetenv("XENIA_TITLE_RELAUNCH_HOPS");
     xe::ui::RelaunchWithTarget(
-        xe::path_to_utf8(std::filesystem::absolute(path_to_file)));
+        xe::path_to_utf8(std::filesystem::absolute(path_to_file)),
+        {RelaunchWindowArg()});
     // RelaunchWithTarget only returns on failure.
     XELOGE("Relaunch failed; staying in the current title.");
     return X_STATUS_UNSUCCESSFUL;

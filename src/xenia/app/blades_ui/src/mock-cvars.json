@@ -284,7 +284,7 @@
 "type": "string",
 "value": "scaled",
 "defaultValue": "scaled",
-"description": "How the window is sized from the guest resolution when a title launches: 'scaled' (window logical/point size equals the guest resolution; on a HiDPI display the backing store is larger by the scale factor), 'actual' (window physical pixel size equals the guest resolution - true 1:1, a smaller window on HiDPI), or 'off' (keep the window_size_x/y size). Currently implemented on macOS only.",
+"description": "How the window is sized from the guest resolution when a title launches: 'scaled' (window logical/point size equals the guest resolution; on a HiDPI display the backing store is larger by the scale factor), 'actual' (window physical pixel size equals the guest resolution - true 1:1, a smaller window on HiDPI), 'off' (keep the window_size_x/y size), or 'fullscreen' (full screen, also when the title launches another of its executables; the window keeps its size for when it leaves full screen). Sizing is currently implemented on macOS only.",
 "changed": false
 },
 "metal_fsr_half_precision": {
@@ -1850,7 +1850,7 @@
 "type": "bool",
 "value": false,
 "defaultValue": false,
-"description": "Whether to launch the emulator in fullscreen.",
+"description": "Whether macXenos opens in full screen (Start app in full screen).",
 "changed": false
 },
 "controller_hotkeys": {

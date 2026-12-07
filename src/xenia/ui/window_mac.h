@@ -12,8 +12,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "xenia/ui/menu_item.h"
@@ -56,10 +58,39 @@ class MacWindow : public Window {
     }
   }
 
+  // Where the window sits while windowed (its content area, in screen points
+  // with Cocoa's bottom-left origin) and whether it is in full screen: what a
+  // relaunch hands to the next process so its window opens the same way.
+  // `valid` once the window has been placed.
+  struct Placement {
+    bool valid = false;
+    bool fullscreen = false;
+    int32_t x = 0;
+    int32_t y = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+  };
+  // Kept up to date on the UI thread; safe to call from any thread.
+  Placement GetPlacement() const;
+  // Opens the window with its content at this rectangle (as GetPlacement
+  // gives it) rather than centred, when that is still on a screen. Call
+  // before Open.
+  void SetInitialPlacement(const Placement& placement) {
+    initial_placement_ = placement;
+  }
+
   // Called by the Cocoa window delegate (defined in the .mm).
   void HandleResize();
+  void HandleMove();
   void HandleNativeClose();
   void HandleFocus(bool has_focus);
+  // A full-screen transition starting (towards full screen when `entering`)
+  // and ending (in full screen or not, also when it failed), including those
+  // macOS starts itself: the green button, Enter Full Screen, ⌃⌘F.
+  void HandleFullscreenTransitionStart(bool entering);
+  void HandleFullscreenTransitionEnd(bool fullscreen);
+  // macOS refused the transition towards full screen (`entering`) or out.
+  void HandleFullscreenTransitionFailed(bool entering);
 
   // Called by the content NSView on keyDown:/keyUp:. ns_event is an opaque
   // NSEvent* (this header is included from plain C++ too). Translates the native
@@ -99,6 +130,15 @@ class MacWindow : public Window {
  private:
   // Updates the Window's actual size from the native view's backing pixels.
   void UpdateSizeFromView();
+  // Records where the window is into placement_, while it's windowed (not in,
+  // entering or leaving full screen).
+  void UpdatePlacement();
+  // A second later, whether the window got to the full-screen state asked
+  // for; macOS can refuse or drop a request (right after a relaunch, while the
+  // previous process's full-screen Space is going away), so it's asked again,
+  // a few times at most.
+  void CheckFullscreenLater();
+  void CheckFullscreen();
 
   // hide_cursor: hides the pointer over the game once the mouse has been still
   // for a while. Polled by cursor_timer_; AppKit shows the pointer again as
@@ -119,6 +159,19 @@ class MacWindow : public Window {
   // the resulting size feedback isn't mistaken for a user (kManual) resize and
   // doesn't overwrite the window_size_x/y cvars.
   bool applying_desired_size_ = false;
+
+  // Between a full-screen transition's start and its end: the resizes it
+  // makes aren't the user's, and the window isn't where it'll be.
+  bool fullscreen_transition_ = false;
+  // See GetPlacement. Written on the UI thread, read from any.
+  mutable std::mutex placement_mutex_;
+  Placement placement_;
+  // Where to open (SetInitialPlacement); centred when not valid.
+  Placement initial_placement_;
+  // CheckFullscreen's checks since the last request.
+  int fullscreen_checks_ = 0;
+  // Expires with the window, for the delayed checks.
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
   // Opaque Objective-C pointers (this header is included from plain C++ too).
   void* window_ = nullptr;     // NSWindow*

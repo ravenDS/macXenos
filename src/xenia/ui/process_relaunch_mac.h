@@ -24,9 +24,10 @@ namespace ui {
 // flushing config + the host shader cache before calling this.
 //
 // The parent's flags are forwarded, except the per-launch ones this helper
-// owns (--target, --launch_module, --launch_flags, --launch_data,
-// --log_append); `extra_args` are appended after them (each a full
-// "--name=value" token), so a title-to-title launch can carry its loader data.
+// owns (--target, --relaunch_module, --launch_flags, --launch_data,
+// --log_append, --relaunch_window); `extra_args` are appended after them (each
+// a full "--name=value" token), so a title-to-title launch can carry its
+// loader data, and every relaunch its window placement.
 //
 // macOS only. On success this does not return (the image is replaced). Returns
 // false only if the relaunch failed.

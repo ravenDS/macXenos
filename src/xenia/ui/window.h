@@ -41,6 +41,8 @@ enum class GuestResolutionWindowMode {
   // Window physical (backing-store pixel) size equals the guest resolution
   // (true 1:1 guest-pixel mapping; a smaller point window on HiDPI).
   kActual,
+  // Full screen, the window keeping its size for when it leaves full screen.
+  kFullscreen,
 };
 
 // Parses the `window_guest_resolution_mode` cvar string. Tolerant: an
