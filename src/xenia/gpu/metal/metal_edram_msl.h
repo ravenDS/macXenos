@@ -109,6 +109,20 @@ inline uint xe_pixel_sample_word(uint idx0, uint guest_sample, uint fmt_log2) {
 // over-dispatch instead of reading/writing out of range.
 struct SurfaceParams { uint base, pitch, msaa, is_depth, fmt_log2, words; };
 
+// xe_edram_offset_bytes for a pixel of a surface in an ownership range (the
+// *_range shaders). EDRAM addressing is circular: a surface may continue past
+// the last tile at tile 0 (4D5307F1's 2x MSAA depth buffer), and a range of
+// its tiles there is passed as lying past the last tile, so the address wraps
+// like the resolves' (xe_resolve_read_color).
+inline uint xe_authority_offset_bytes(uint px, uint py,
+                                      constant SurfaceParams& sp,
+                                      uint is_depth, uint fmt_log2,
+                                      uint sample) {
+  return xe_edram_offset_bytes(px, py, sp.base, sp.pitch, sp.msaa, is_depth,
+                               fmt_log2, sample) %
+         (sp.words << 2u);
+}
+
 inline float4 xe_unpack_8888(uint word) {
   return float4(word & 0xFFu, (word >> 8u) & 0xFFu,
                 (word >> 16u) & 0xFFu, (word >> 24u) & 0xFFu) *
@@ -457,8 +471,7 @@ kernel void materialize_color_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, 0u);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u, 0u);
   uint idx = off >> 2u;
   tex.write(
       xe_unpack_color32_working(idx < sp.words ? canonical[idx] : 0u, format),
@@ -476,8 +489,7 @@ kernel void pack_color_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, 0u);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u, 0u);
   uint idx = off >> 2u;
   if (idx < sp.words) {
     canonical[idx] = xe_pack_color32_working(tex.read(gid), format);
@@ -495,8 +507,7 @@ kernel void materialize_color64_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u, 0u) >> 2u;
   uint2 words = idx + 1u < sp.words
                     ? uint2(canonical[idx], canonical[idx + 1u])
                     : uint2(0u);
@@ -514,8 +525,7 @@ kernel void pack_color64_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u, 0u) >> 2u;
   if (idx + 1u < sp.words) {
     uint2 words = xe_pack_color64(tex.read(gid), format);
     canonical[idx] = words.x;
@@ -534,8 +544,7 @@ kernel void materialize_color_raw_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u, 0u) >> 2u;
   uint word = idx < sp.words ? canonical[idx] : 0u;
   tex.write(xe_unpack_color32_raw(word, format), gid);
 }
@@ -551,8 +560,7 @@ kernel void pack_color_raw_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u, 0u) >> 2u;
   if (idx < sp.words) {
     canonical[idx] = xe_pack_color32_raw(tex.read(gid), format);
   }
@@ -569,8 +577,7 @@ kernel void materialize_color64_raw_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u, 0u) >> 2u;
   uint2 words = idx + 1u < sp.words
                     ? uint2(canonical[idx], canonical[idx + 1u])
                     : uint2(0u);
@@ -588,8 +595,7 @@ kernel void pack_color64_raw_range(
   uint2 gid = uint2(xe_tid.x, xe_tid.y + row_start);
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       !xe_authority_in_range(gid.x, gid.y, sp, 0u, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, 0u) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u, 0u) >> 2u;
   if (idx + 1u < sp.words) {
     uint2 words = xe_pack_color64_raw(tex.read(gid), format);
     canonical[idx] = words.x;
@@ -710,8 +716,8 @@ fragment float4 materialize_color_ms_range_fs(
   if (!xe_authority_in_range(pixel.x, pixel.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint off = xe_edram_offset_bytes(pixel.x, pixel.y, sp.base, sp.pitch,
-                                   sp.msaa, 0u, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(pixel.x, pixel.y, sp, 0u, 0u,
+                                       guest_sample);
   uint idx = off >> 2u;
   return xe_unpack_color32_working(idx < sp.words ? canonical[idx] : 0u,
                                    format);
@@ -730,8 +736,7 @@ kernel void pack_color_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u, guest_sample);
   uint idx = off >> 2u;
   if (idx < sp.words) {
     canonical[idx] = xe_pack_color32_working(
@@ -750,8 +755,7 @@ kernel void pack_color_ms_range_px(
   uint2 px = uint2(tid.x, tid.y + row_start);
   if (px.x >= tex.get_width() || px.y >= tex.get_height() ||
       !xe_authority_in_range(px.x, px.y, sp, 0u, range)) return;
-  uint idx0 = xe_edram_offset_bytes(px.x, px.y, sp.base, sp.pitch, sp.msaa,
-                                    0u, 0u, 0u) >> 2u;
+  uint idx0 = xe_authority_offset_bytes(px.x, px.y, sp, 0u, 0u, 0u) >> 2u;
   for (uint ms = 0u; ms < tex.get_num_samples(); ++ms) {
     uint idx = xe_pixel_sample_word(
         idx0, xe_metal_sample_to_guest(sp.msaa, ms), 0u);
@@ -772,8 +776,8 @@ fragment float4 materialize_color64_ms_range_fs(
   if (!xe_authority_in_range(pixel.x, pixel.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint idx = xe_edram_offset_bytes(pixel.x, pixel.y, sp.base, sp.pitch,
-                                   sp.msaa, 0u, 1u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(pixel.x, pixel.y, sp, 0u, 1u,
+                                       guest_sample) >> 2u;
   uint2 words = idx + 1u < sp.words
                     ? uint2(canonical[idx], canonical[idx + 1u])
                     : uint2(0u);
@@ -793,8 +797,8 @@ kernel void pack_color64_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u,
+                                       guest_sample) >> 2u;
   if (idx + 1u < sp.words) {
     uint2 words = xe_pack_color64(
         tex.read(uint2(gid.x, gid.y), gid.z), format);
@@ -814,8 +818,7 @@ kernel void pack_color64_ms_range_px(
   uint2 px = uint2(tid.x, tid.y + row_start);
   if (px.x >= tex.get_width() || px.y >= tex.get_height() ||
       !xe_authority_in_range(px.x, px.y, sp, 0u, range)) return;
-  uint idx0 = xe_edram_offset_bytes(px.x, px.y, sp.base, sp.pitch, sp.msaa,
-                                    0u, 1u, 0u) >> 2u;
+  uint idx0 = xe_authority_offset_bytes(px.x, px.y, sp, 0u, 1u, 0u) >> 2u;
   for (uint ms = 0u; ms < tex.get_num_samples(); ++ms) {
     uint idx = xe_pixel_sample_word(
         idx0, xe_metal_sample_to_guest(sp.msaa, ms), 1u);
@@ -838,8 +841,8 @@ fragment uint4 materialize_color_raw_ms_range_fs(
   if (!xe_authority_in_range(pixel.x, pixel.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint idx = xe_edram_offset_bytes(pixel.x, pixel.y, sp.base, sp.pitch,
-                                   sp.msaa, 0u, 0u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(pixel.x, pixel.y, sp, 0u, 0u,
+                                       guest_sample) >> 2u;
   uint word = idx < sp.words ? canonical[idx] : 0u;
   return xe_unpack_color32_raw(word, format);
 }
@@ -857,8 +860,8 @@ kernel void pack_color_raw_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 0u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 0u,
+                                       guest_sample) >> 2u;
   if (idx < sp.words) {
     canonical[idx] = xe_pack_color32_raw(
         tex.read(uint2(gid.x, gid.y), gid.z), format);
@@ -876,8 +879,7 @@ kernel void pack_color_raw_ms_range_px(
   uint2 px = uint2(tid.x, tid.y + row_start);
   if (px.x >= tex.get_width() || px.y >= tex.get_height() ||
       !xe_authority_in_range(px.x, px.y, sp, 0u, range)) return;
-  uint idx0 = xe_edram_offset_bytes(px.x, px.y, sp.base, sp.pitch, sp.msaa,
-                                    0u, 0u, 0u) >> 2u;
+  uint idx0 = xe_authority_offset_bytes(px.x, px.y, sp, 0u, 0u, 0u) >> 2u;
   for (uint ms = 0u; ms < tex.get_num_samples(); ++ms) {
     uint idx = xe_pixel_sample_word(
         idx0, xe_metal_sample_to_guest(sp.msaa, ms), 0u);
@@ -898,8 +900,8 @@ fragment uint4 materialize_color64_raw_ms_range_fs(
   if (!xe_authority_in_range(pixel.x, pixel.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint idx = xe_edram_offset_bytes(pixel.x, pixel.y, sp.base, sp.pitch,
-                                   sp.msaa, 0u, 1u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(pixel.x, pixel.y, sp, 0u, 1u,
+                                       guest_sample) >> 2u;
   uint2 words = idx + 1u < sp.words
                     ? uint2(canonical[idx], canonical[idx + 1u])
                     : uint2(0u);
@@ -919,8 +921,8 @@ kernel void pack_color64_raw_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint idx = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   0u, 1u, guest_sample) >> 2u;
+  uint idx = xe_authority_offset_bytes(gid.x, gid.y, sp, 0u, 1u,
+                                       guest_sample) >> 2u;
   if (idx + 1u < sp.words) {
     uint2 words = xe_pack_color64_raw(
         tex.read(uint2(gid.x, gid.y), gid.z), format);
@@ -940,8 +942,7 @@ kernel void pack_color64_raw_ms_range_px(
   uint2 px = uint2(tid.x, tid.y + row_start);
   if (px.x >= tex.get_width() || px.y >= tex.get_height() ||
       !xe_authority_in_range(px.x, px.y, sp, 0u, range)) return;
-  uint idx0 = xe_edram_offset_bytes(px.x, px.y, sp.base, sp.pitch, sp.msaa,
-                                    0u, 1u, 0u) >> 2u;
+  uint idx0 = xe_authority_offset_bytes(px.x, px.y, sp, 0u, 1u, 0u) >> 2u;
   for (uint ms = 0u; ms < tex.get_num_samples(); ++ms) {
     uint idx = xe_pixel_sample_word(
         idx0, xe_metal_sample_to_guest(sp.msaa, ms), 1u);
@@ -1167,8 +1168,8 @@ fragment DepthFragOut materialize_depth_ms_range_fs(
   if (!xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   sp.is_depth, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, sp.is_depth, 0u,
+                                       guest_sample);
   uint idx = off >> 2;
   uint w = (idx < sp.words) ? canonical[idx] : 0u;
   DepthFragOut o;
@@ -1191,8 +1192,8 @@ fragment void materialize_sten_ms_range_fs(
   if (!xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   sp.is_depth, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, sp.is_depth, 0u,
+                                       guest_sample);
   uint idx = off >> 2;
   uint w = (idx < sp.words) ? canonical[idx] : 0u;
   if ((xe_stencil(w) & bit) == 0u) discard_fragment();
@@ -1217,8 +1218,8 @@ fragment DepthStencilFragOut materialize_depth_sten_ms_range_fs(
   if (!xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) {
     discard_fragment();
   }
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   sp.is_depth, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, sp.is_depth, 0u,
+                                       guest_sample);
   uint idx = off >> 2;
   uint w = (idx < sp.words) ? canonical[idx] : 0u;
   DepthStencilFragOut o;
@@ -1246,8 +1247,8 @@ kernel void pack_depth_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   sp.is_depth, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, sp.is_depth, 0u,
+                                       guest_sample);
   uint idx = off >> 2;
   if (idx >= sp.words) return;
   float d = tex.read(uint2(gid.x, gid.y), gid.z);
@@ -1273,8 +1274,8 @@ kernel void pack_depth_ms_range_px(
   uint2 px = uint2(tid.x, tid.y + row_start);
   if (px.x >= tex.get_width() || px.y >= tex.get_height() ||
       !xe_authority_in_range(px.x, px.y, sp, 0u, range)) return;
-  uint idx0 = xe_edram_offset_bytes(px.x, px.y, sp.base, sp.pitch, sp.msaa,
-                                    sp.is_depth, 0u, 0u) >> 2;
+  uint idx0 = xe_authority_offset_bytes(px.x, px.y, sp, sp.is_depth, 0u,
+                                        0u) >> 2;
   uint samples = tex.get_num_samples();
   for (uint ms = 0u; ms < samples; ++ms) {
     uint idx = xe_pixel_sample_word(
@@ -1305,8 +1306,8 @@ kernel void lane_store_ms_range(
   if (gid.x >= tex.get_width() || gid.y >= tex.get_height() ||
       gid.z >= tex.get_num_samples() ||
       !xe_authority_in_range(gid.x, gid.y, sp, guest_sample, range)) return;
-  uint off = xe_edram_offset_bytes(gid.x, gid.y, sp.base, sp.pitch, sp.msaa,
-                                   sp.is_depth, 0u, guest_sample);
+  uint off = xe_authority_offset_bytes(gid.x, gid.y, sp, sp.is_depth, 0u,
+                                       guest_sample);
   uint idx = off >> 2;
   if (idx < sp.words) lane[idx] = tex.read(uint2(gid.x, gid.y), gid.z);
 }
