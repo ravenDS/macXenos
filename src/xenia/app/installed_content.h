@@ -75,6 +75,17 @@ std::optional<InstalledContent> FindInstalledContent(
     const std::filesystem::path& content_root,
     const std::filesystem::path& info_root, std::string_view key);
 
+// How many packages ListInstalledContent lists for `title_id`, every
+// profile's, without reading them.
+uint32_t CountInstalledContent(const std::filesystem::path& content_root,
+                               uint32_t title_id);
+
+// The title update the kernel applies to `title_id` (KernelState::
+// FindTitleUpdate: the first package folder listed in XUID 0's 000B0000),
+// or empty when none is installed.
+std::filesystem::path FindTitleUpdate(const std::filesystem::path& content_root,
+                                      uint32_t title_id);
+
 // Deletes a package: its folder, its header and picture, and what macXenos
 // kept about it. True when it's gone.
 bool DeleteInstalledContent(const std::filesystem::path& content_root,

@@ -32,6 +32,7 @@ export type SubBladeId =
   | "gamer-picture"
   | "achievements"
   | "manage-content"
+  | "game-patches"
   | "acknowledgements";
 
 let openId: SubBladeId | null = null;

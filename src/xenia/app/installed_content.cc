@@ -198,6 +198,55 @@ std::optional<KeyParts> ParseKey(std::string_view key) {
 
 }  // namespace
 
+uint32_t CountInstalledContent(const fs::path& content_root,
+                               uint32_t title_id) {
+  uint32_t count = 0;
+  const std::string title_name = fmt::format("{:08X}", title_id);
+  std::error_code ec;
+  for (const auto& xuid_entry : fs::directory_iterator(content_root, ec)) {
+    uint64_t xuid = 0;
+    std::error_code entry_ec;
+    if (!xuid_entry.is_directory(entry_ec) ||
+        !ParseHex(xe::path_to_utf8(xuid_entry.path().filename()), 16, xuid)) {
+      continue;
+    }
+    const fs::path title_folder = xuid_entry.path() / title_name;
+    for (const auto& type_entry :
+         fs::directory_iterator(title_folder, entry_ec)) {
+      uint32_t content_type = 0;
+      std::error_code type_ec;
+      if (!type_entry.is_directory(type_ec) ||
+          !ParseHex(xe::path_to_utf8(type_entry.path().filename()), 8,
+                    content_type) ||
+          !IsListed(title_id, content_type)) {
+        continue;
+      }
+      for (const auto& package :
+           fs::directory_iterator(type_entry.path(), type_ec)) {
+        std::error_code package_ec;
+        if (package.is_directory(package_ec)) {
+          ++count;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+fs::path FindTitleUpdate(const fs::path& content_root, uint32_t title_id) {
+  const fs::path folder = content_root / "0000000000000000" /
+                          fmt::format("{:08X}", title_id) / "000B0000";
+  std::error_code ec;
+  // In the directory's own order, as xe::filesystem::ListFiles reads it.
+  for (const auto& entry : fs::directory_iterator(folder, ec)) {
+    std::error_code entry_ec;
+    if (entry.is_directory(entry_ec)) {
+      return entry.path();
+    }
+  }
+  return {};
+}
+
 std::string InstalledContent::key() const {
   return fmt::format("{:016X}/{:08X}/{:08X}/{}", xuid, title_id, content_type,
                      file_name);

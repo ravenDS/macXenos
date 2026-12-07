@@ -662,6 +662,106 @@ const tests = {
       "no note while a game runs");
   },
 
+  async "A recent game's pane shows its details, and X reaches its patch setting"(page, base) {
+    await page.open(base, "#home/recent-0");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
+    const text = await page.eval(pane);
+    for (const part of [
+      "Played today/Games/Sonic Generations (World).isoVersion2.0.80.0RegionRegion freeAchievements12/50Title ID534507F6Media ID2E8C1B6ASize7.8 GB",
+      "Game patches",
+      "Current global setting: Enabled",
+      "3 patches in its patch files, 1 on.",
+      "Installed content",
+      "Nothing installed for this game."
+    ])
+      expect(text.includes(part), `the pane lacks "${part}": ${text}`);
+    const manage = "[...document.querySelectorAll('.blade[data-state=open] .menu-detail:not([hidden]) .pane-button')].find((b) => b.textContent === 'Manage content')?.getAttribute('aria-disabled')";
+    expect((await page.eval(manage)) === "true", "Manage content isn't disabled without content");
+    const bladeLegend = "[...document.querySelectorAll('.blade[data-state=open] .legend-entry')].map((e) => e.textContent).join(' | ')";
+    expect((await page.eval(bladeLegend)).includes("Game options"), `legend: ${await page.eval(bladeLegend)}`);
+    // X: into the pane, on the game's current choice.
+    await page.key("x");
+    const focused = "document.activeElement?.textContent";
+    expect((await page.eval(focused)) === "Default", `X landed on ${await page.eval(focused)}`);
+    await page.key("ArrowRight");
+    await page.eval("new Promise((r) => setTimeout(r, 150))");
+    expect((await page.eval("document.querySelector('.blade[data-state=open] .menu-detail:not([hidden]) [role=radio][aria-checked=true]')?.textContent")) === "Enabled",
+      "Enabled isn't chosen");
+    // A disc of two, read from its file.
+    await page.key("b");
+    await page.open(base, "#home/recent-3");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    expect((await page.eval(pane)).includes("Disc1 of 2"), `Red Dead: ${await page.eval(pane)}`);
+    expect((await page.eval(pane)).includes("RegionNTSC-U"), `Red Dead region: ${await page.eval(pane)}`);
+    expect(!(await page.eval(pane)).includes("Choose to play"), "the pane still says how to play");
+    await page.open(base, "#home/recent-2");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    expect((await page.eval(pane)).includes("RegionNTSC-U/PAL"), `Viva Piñata region: ${await page.eval(pane)}`);
+  },
+
+  async "A recent game shows its title update, and opens Manage Content on its own content"(page, base) {
+    await page.open(base, "#home/recent-5");
+    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
+    const text = await page.eval(pane);
+    expect(text.includes("Version2.0.80.0 (title update 2.0.3.0)"), `Halo 3's version: ${text}`);
+    expect(text.includes("1 item installed for this game."), `Halo 3's content: ${text}`);
+    // X, past the patch setting and Game patches, to Manage content.
+    await page.key("x");
+    await page.key("ArrowDown");
+    await page.key("ArrowDown");
+    expect((await page.eval("document.activeElement?.textContent")) === "Manage content",
+      `landed on ${await page.eval("document.activeElement?.textContent")}`);
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 400))");
+    const title = "document.querySelector('.subblade h2')?.textContent";
+    const names = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
+    expect((await page.eval(title)) === "Halo 3", `opened on ${await page.eval(title)}`);
+    expect((await page.eval(names)) === "Mythic Map Pack", `items: ${await page.eval(names)}`);
+    // B: back to Home, not to the list of games.
+    await page.key("b");
+    await page.eval("new Promise((r) => setTimeout(r, 900))");
+    expect((await page.eval(title)) === undefined, `still open: ${await page.eval(title)}`);
+    // From Home's own row it starts at the games, as before.
+    await page.open(base, "#home/manage-content");
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 400))");
+    expect((await page.eval(title)) === "Installed content", `from Home: ${await page.eval(title)}`);
+  },
+
+  async "Game patches lists a game's files, turns a patch on with A, and makes a file for a game with none"(page, base) {
+    const open = async (row) => {
+      await page.open(base, `#home/${row}`);
+      await page.eval("new Promise((r) => setTimeout(r, 300))");
+      await page.key("x");
+      await page.key("ArrowDown");
+      await page.key("Enter");
+      await page.eval("new Promise((r) => setTimeout(r, 400))");
+    };
+    await open("recent-0");
+    const title = "document.querySelector('.subblade h2')?.textContent";
+    const names = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
+    const switches = "[...document.querySelectorAll('.subblade .patch-switch')].map((e) => e.textContent).join(' | ')";
+    expect((await page.eval(title)) === "Sonic Generations", `opened ${await page.eval(title)}`);
+    expect((await page.eval(names)) === "534507F6 - Sonic Generations | Unlock FPS | Disable motion blur | Skip intro videos",
+      `rows: ${await page.eval(names)}`);
+    expect((await page.eval(switches)) === "Off | On | Off", `switches: ${await page.eval(switches)}`);
+    expect((await page.eval(subLegend)).includes("Edit file"), `legend: ${await page.eval(subLegend)}`);
+    await page.key("ArrowDown");
+    expect((await page.eval(subLegend)).includes("Turn on"), `legend on a patch: ${await page.eval(subLegend)}`);
+    await page.key("Enter");
+    await page.eval("new Promise((r) => setTimeout(r, 150))");
+    expect((await page.eval(switches)) === "On | On | Off", `after A: ${await page.eval(switches)}`);
+    expect((await page.eval(subLegend)).includes("Turn off"), `legend after A: ${await page.eval(subLegend)}`);
+    // Viva Piñata: its title ID from its file, and no patch file until now.
+    await page.key("b");
+    await open("recent-2");
+    expect((await page.eval(names)) === "4D5307D3 - Viva Piñata", `made: ${await page.eval(names)}`);
+    const sub = "document.querySelector('.subblade .subblade-sub')?.textContent";
+    expect((await page.eval(sub)) === "No patches yet", `made file: ${await page.eval(sub)}`);
+  },
+
   async "Volume steps with left and right on the controller"(page, base) {
     await page.open(base, "#audio/volume");
     await page.key("Enter");

@@ -14,6 +14,7 @@ import { Acknowledgements } from "./acknowledgements";
 import { PicturePicker } from "./picture-picker";
 import { Achievements } from "./achievements";
 import { ManageContent } from "./manage-content";
+import { GamePatches } from "./game-patches";
 
 /**
  * The dashboard's mechanism, and only the mechanism: which blade is open, how
@@ -153,6 +154,7 @@ export function BladeDeck({ blades }: { blades: BladeDef[] }) {
       <PicturePicker tone="indigo" />
       <Achievements tone="indigo" />
       <ManageContent tone="teal" />
+      <GamePatches tone="green" />
     </>
   );
 }

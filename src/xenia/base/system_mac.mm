@@ -35,6 +35,28 @@ void LaunchFileExplorer(const std::filesystem::path& path) {
   }
 }
 
+void LaunchTextEditor(const std::filesystem::path& path) {
+  @autoreleasepool {
+    NSURL* url = [NSURL
+        fileURLWithPath:[NSString stringWithUTF8String:path.string().c_str()]];
+    NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
+    // The file's own app, else TextEdit: a .toml often has no app at all.
+    NSURL* app = [workspace URLForApplicationToOpenURL:url];
+    if (!app) {
+      app = [workspace
+          URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];
+    }
+    if (!app) {
+      [workspace openURL:url];
+      return;
+    }
+    [workspace openURLs:@[ url ]
+        withApplicationAtURL:app
+               configuration:[NSWorkspaceOpenConfiguration configuration]
+           completionHandler:nil];
+  }
+}
+
 // The title is localized (the app's Localizable.strings, generated from the
 // dashboard's catalogs); the message comes from wherever the error arose, in
 // English.

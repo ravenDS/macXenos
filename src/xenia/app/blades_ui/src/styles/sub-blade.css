@@ -643,6 +643,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Game patches: a file's patches sit indented under it, each with its
+   On/Off state at the right, lit when on. */
+.patch-indent {
+  width: 1.2em;
+}
+
+.patch-switch {
+  min-width: 3.4em;
+  padding: 0.2em 0.6em;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--b-ink-soft) 45%, transparent);
+  color: var(--b-ink-soft);
+  font-weight: 600;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.patch-switch[data-on] {
+  border-color: transparent;
+  background: linear-gradient(180deg, #8fdc4f 0%, #4a9a1c 100%);
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
+
+.patch-desc {
+  white-space: pre-line;
+}
+
+.content-facts dd {
+  white-space: pre-line;
+}
+
+/* Hashes and IDs: whole, in the data face. */
+.content-facts dd.fact-data {
+  font-family: var(--font-data);
+  font-size: 0.9em;
+  overflow-wrap: normal;
+}
+
 /* A package's license mask, beside its row. */
 .content-license {
   font-family: var(--font-data);

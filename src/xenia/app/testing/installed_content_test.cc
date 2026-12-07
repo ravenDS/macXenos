@@ -127,6 +127,28 @@ TEST_CASE("a package's license mask is read from its header",
   CHECK(list[2].display_name == "None");
 }
 
+TEST_CASE("a game's packages are counted, and its title update found",
+          "[app][installed_content]") {
+  Scratch scratch;
+  AddPackage(scratch.content, "0000000000000000", "415608C3", "00000002",
+             "MAPS", u"Maps", 10);
+  AddPackage(scratch.content, "E030000012345678", "415608C3", "00000002",
+             "MINE", u"Mine", 10);
+  AddPackage(scratch.content, "0000000000000000", "415608C3", "000B0000",
+             "TU_18", u"Title Update 18", 10);
+  AddPackage(scratch.content, "E030000012345678", "415608C3", "00000001",
+             "save", u"Save", 10);
+  AddPackage(scratch.content, "0000000000000000", "4D5307E6", "00000002",
+             "OTHER", u"Other game", 10);
+  CHECK(CountInstalledContent(scratch.content, 0x415608C3) == 3);
+  CHECK(CountInstalledContent(scratch.content, 0x4D5307E6) == 1);
+  CHECK(CountInstalledContent(scratch.content, 0x12345678) == 0);
+  CHECK(FindTitleUpdate(scratch.content, 0x415608C3) ==
+        scratch.content / "0000000000000000" / "415608C3" / "000B0000" /
+            "TU_18");
+  CHECK(FindTitleUpdate(scratch.content, 0x4D5307E6).empty());
+}
+
 TEST_CASE("saves, profiles and the dashboard's content are left out",
           "[app][installed_content]") {
   Scratch scratch;

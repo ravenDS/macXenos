@@ -26,6 +26,9 @@ void ShutdownAndroidSystem();
 // The URL must include the protocol.
 void LaunchWebBrowser(const std::string_view url);
 void LaunchFileExplorer(const std::filesystem::path& path);
+// Opens a text file to edit: in the app the system opens it with, else a
+// plain text editor.
+void LaunchTextEditor(const std::filesystem::path& path);
 
 bool SetProcessPriorityClass(const uint32_t priority_class);
 

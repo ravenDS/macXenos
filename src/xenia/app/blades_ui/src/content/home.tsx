@@ -2,12 +2,21 @@ import type { BladeDef } from "../ui/blade";
 import type { MenuItem } from "../ui/blade-menu";
 import { AppIcon } from "../ui/app-icon";
 import { openAllGames } from "../ui/all-games";
-import { openManageContent } from "../ui/manage-content";
+import { formatBytes, openManageContent } from "../ui/manage-content";
 import { openFolderEditor } from "../ui/folder-editor";
+import { openGamePatches } from "../ui/game-patches";
 import { ScanProgress } from "../ui/scan-progress";
-import { send, useNative, type NativeState } from "../native";
+import { showToast } from "../ui/toast";
+import {
+  send,
+  useNative,
+  type GameDetails,
+  type GamePatchSetting,
+  type NativeState,
+  type RecentTitle
+} from "../native";
 import { Aside, PaneAction } from "./parts";
-import { formatDate, formatList, t } from "../i18n";
+import { formatDate, formatList, formatNumber, t, type MessageKey } from "../i18n";
 
 /* ==========================================================================
    Home: the dashboard you land on, as the console's own was. What is
@@ -92,6 +101,161 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
+/* --- A recent game's details and patches ----------------------------------- */
+
+const hex8 = (value: number) => (value >>> 0).toString(16).toUpperCase().padStart(8, "0");
+
+/** "NTSC-U/PAL", or "Region free". The names are the same in every
+    language. */
+export function regionText(mask: number): string {
+  const regions = mask >>> 0;
+  if (regions === 0xffffffff) return t("region.free");
+  const names: string[] = [];
+  if (regions & 0xff) names.push("NTSC-U");
+  if (regions & 0xff00) names.push("NTSC-J");
+  if (regions & 0xff0000) names.push("PAL");
+  return names.length ? names.join("/") : t("region.other", { mask: hex8(regions) });
+}
+
+/** xex2_version: major.minor.build.qfe. */
+export function versionText(version: number): string {
+  const v = version >>> 0;
+  return `${v >>> 28}.${(v >>> 24) & 0xf}.${(v >>> 8) & 0xffff}.${v & 0xff}`;
+}
+
+// The game whose details the app was last asked for, so the cursor resting
+// on it (and every new state) asks once.
+let detailsAsked = "";
+function askDetails(title: RecentTitle) {
+  const key = `${title.path}\n${title.titleId ?? ""}`;
+  if (key === detailsAsked) return;
+  detailsAsked = key;
+  send({ op: "gameDetails", path: title.path, titleId: title.titleId ?? "" });
+}
+
+const PATCH_SETTINGS: { value: GamePatchSetting; label: MessageKey }[] = [
+  { value: "default", label: "home.patches.default" },
+  { value: "on", label: "home.patches.on" },
+  { value: "off", label: "home.patches.off" }
+];
+
+/** Game patches for one game: its own choice over Apply game patches, how
+    many it has, and the way to them. */
+function GamePatchesBlock({ title, details }: { title: RecentTitle; details: GameDetails | null }) {
+  if (!details) return null;
+  const titleId = details.titleId || title.titleId || "";
+  const patches = details.patches;
+  const name = title.name || fileName(title.path);
+  // No title ID: said once the file has been read and gave none.
+  if (!titleId || !patches) return details.info ? <Aside>{t("home.patches.noTitleId")}</Aside> : null;
+  const choose = (value: GamePatchSetting, label: string) => {
+    if (value === patches.setting) return;
+    send({ op: "gamePatchSetting", titleId, setting: value });
+    showToast(t("toast.preferenceSaved"), t("settings.savedValue", { name: t("home.patches"), value: label, later: "" }));
+  };
+  return (
+    <>
+      <p className="pane-subheading m-0">{t("home.patches")}</p>
+      <div role="radiogroup" aria-label={t("home.patches")} className="flex flex-wrap gap-[0.5em]">
+        {PATCH_SETTINGS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={patches.setting === option.value}
+            className="pref-option rounded-row inline-flex min-h-[2.2em] cursor-pointer items-center whitespace-nowrap px-[0.85em]"
+            onClick={() => choose(option.value, t(option.label))}
+          >
+            {t(option.label)}
+          </button>
+        ))}
+      </div>
+      <Aside>
+        {t("home.patches.global", { value: t(patches.global ? "home.patches.on" : "home.patches.off") })}
+      </Aside>
+      <Aside>
+        {patches.files
+          ? t("home.patches.summary", { total: patches.total, enabled: patches.enabled })
+          : t("home.patches.noFile")}
+      </Aside>
+      <PaneAction onSelect={() => openGamePatches(titleId, name)}>{t("home.patches.open")}</PaneAction>
+    </>
+  );
+}
+
+/** How much is installed for one game, and the way to it in Manage
+    Content (when there is any). */
+function InstalledContentBlock({ title, details }: { title: RecentTitle; details: GameDetails | null }) {
+  const titleId = details?.titleId || title.titleId || "";
+  if (!details || !titleId) return null;
+  return (
+    <>
+      <p className="pane-subheading m-0">{t("content.title")}</p>
+      <Aside>{details.content ? t("home.content.count", { count: details.content }) : t("home.content.none")}</Aside>
+      <PaneAction disabled={!details.content} onSelect={() => openManageContent(titleId)}>
+        {t("home.manageContent")}
+      </PaneAction>
+    </>
+  );
+}
+
+/** What a recent game's file says of it, its patches and its content. */
+function RecentGamePane({ title }: { title: RecentTitle }) {
+  const { gameDetails, titleOpen } = useNative();
+  const details = gameDetails?.path === title.path ? gameDetails : null;
+  const info = details?.info ?? null;
+  const titleId = details?.titleId || title.titleId || "";
+  // Two groups, a blank line between: what the game is (version, region,
+  // progress), then how it's identified and stored.
+  const about: [string, string][] = [];
+  const ids: [string, string][] = [];
+  if (info?.read && (info.version || details?.titleUpdate != null)) {
+    const update =
+      details?.titleUpdate != null ? t("home.game.titleUpdate", { version: versionText(details.titleUpdate) }) : "";
+    about.push([t("home.game.version"), [info.version ? versionText(info.version) : "", update].filter(Boolean).join(" ")]);
+  }
+  if (info?.read && info.region !== null) about.push([t("home.game.region"), regionText(info.region)]);
+  if (title.achievements) {
+    const { unlocked, total } = title.achievements;
+    about.push([t("home.game.achievements"), `${formatNumber(unlocked)}/${formatNumber(total)}`]);
+  }
+  if (titleId) ids.push([t("home.game.titleId"), titleId]);
+  if (info?.read) {
+    if (info.mediaId) ids.push([t("home.game.mediaId"), info.mediaId]);
+    if (info.discs > 1) ids.push([t("home.game.disc"), t("home.game.discOf", { disc: info.disc, discs: info.discs })]);
+    if (info.size) ids.push([t("home.game.size"), formatBytes(info.size)]);
+  }
+  const fact = ([label, value]: [string, string]) => (
+    <div key={label} className="contents">
+      <dt>{label}</dt>
+      <dd className="m-0">{value}</dd>
+    </div>
+  );
+  return (
+    <>
+      <p>{whenPlayed(title.lastPlayed)}</p>
+      <p className="menu-spec m-0 text-[0.78em] [overflow-wrap:anywhere]">{title.path}</p>
+      {about.length || ids.length ? (
+        // One list, so both groups' values line up.
+        <dl className="content-facts game-facts m-0 grid">
+          {about.map(fact)}
+          {about.length && ids.length ? <div className="col-span-2 h-[0.6em]" aria-hidden="true" /> : null}
+          {ids.map(fact)}
+        </dl>
+      ) : null}
+      {!info ? (
+        <Aside>{t("home.game.reading")}</Aside>
+      ) : !info.read ? (
+        <Aside>{t("home.game.unreadable")}</Aside>
+      ) : null}
+      <GamePatchesBlock title={title} details={details} />
+      <InstalledContentBlock title={title} details={details} />
+      {/* Choosing it quits the game that's running: said while one is. */}
+      {titleOpen ? <Aside>{t("home.recent.switch")}</Aside> : null}
+    </>
+  );
+}
+
 /** "Guide on a controller, F6 or ⌘," — how to bring the dashboard back. */
 export function dashboardShortcuts(state: NativeState): string {
   const ways: string[] = [];
@@ -156,16 +320,10 @@ export function home(state: NativeState): BladeDef {
       image: title.icon || undefined,
       feature: title.icon ? <GameArt icon={title.icon} name={title.name} /> : undefined,
       heading: title.name || fileName(title.path),
-      detail: (
-        <>
-          <p>{whenPlayed(title.lastPlayed)}</p>
-          <p className="menu-spec m-0 text-[0.78em] [overflow-wrap:anywhere]">{title.path}</p>
-          <Aside>
-            {state.titleOpen ? t("home.recent.switch") : t("home.recent.play")}
-          </Aside>
-        </>
-      ),
-      onSelect: () => send({ op: "launch", path: title.path })
+      detail: <RecentGamePane title={title} />,
+      onSelect: () => send({ op: "launch", path: title.path }),
+      onFocus: () => askDetails(title),
+      paneOptions: t("legend.gameOptions")
     });
   });
 

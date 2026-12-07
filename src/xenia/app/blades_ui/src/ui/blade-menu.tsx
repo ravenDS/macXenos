@@ -25,6 +25,12 @@ export type MenuItem = {
   /** Takes the feature spot above the pane while this row has focus (a
       game's art in place of the app icon). */
   feature?: ReactNode;
+  /** Called when the cursor reaches this row (its pane shows), and again
+      when the rows change under it. */
+  onFocus?: () => void;
+  /** For a row whose A does something else (a recent game plays): X opens
+      its pane's options instead, and the legend names X with this. */
+  paneOptions?: string;
 };
 
 export type Tray = { label: string; href?: string; onSelect?: () => void };
@@ -42,6 +48,8 @@ type BladeMenuProps = {
   active: boolean;
   /** Told when A opens a pane's sub-menu and B closes it, for the legend. */
   onSubmenuChange?: (open: boolean) => void;
+  /** Told the focused row's paneOptions (X's label), for the legend. */
+  onPaneOptionsChange?: (label: string | undefined) => void;
 };
 
 /** Below this width the list and pane can't sit side by side (the same
@@ -63,7 +71,8 @@ export function BladeMenu({
   items,
   feature,
   active,
-  onSubmenuChange
+  onSubmenuChange,
+  onPaneOptionsChange
 }: BladeMenuProps) {
   const [focus, setFocus] = useState(0);
   const [submenu, setSubmenu] = useState(false);
@@ -134,6 +143,16 @@ export function BladeMenu({
   useEffect(() => {
     if (!active) setSubmenu(false);
   }, [active]);
+
+  // The focused row hears that it has the cursor; the legend learns what X
+  // does on it.
+  useEffect(() => {
+    if (!active) return;
+    items[focus]?.onFocus?.();
+  }, [active, focus, items]);
+  useEffect(() => {
+    onPaneOptionsChange?.(active ? items[focus]?.paneOptions : undefined);
+  }, [active, focus, items, onPaneOptionsChange]);
 
   // Each time the app shows the dashboard: the cursor goes to the top (or to
   // a deep-linked row) and keyboard focus goes with it, so the two can't
@@ -288,6 +307,18 @@ export function BladeMenu({
         event.preventDefault();
         if (next === focusRef.current) playSound("bump");
         found[next].focus();
+        return;
+      }
+
+      // X on a row whose A does something else: its pane's options.
+      if ((key === "x" || key === "X") && !event.repeat) {
+        const item = items[focusRef.current];
+        if (!item?.paneOptions) return;
+        event.preventDefault();
+        if (accordionRef.current) {
+          toggleRow(focusRef.current);
+          playSound("select");
+        } else if (!openSubmenu()) playSound("bump");
         return;
       }
 

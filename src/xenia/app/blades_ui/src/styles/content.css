@@ -317,6 +317,12 @@
   accent-color: var(--b-lo);
 }
 
+/* A pane's second heading (Game patches under a recent game's details). */
+.pane-subheading {
+  margin-top: 0.35em;
+  font-weight: 600;
+}
+
 .menu-spec,
 .menu-note {
   color: var(--b-ink-soft);

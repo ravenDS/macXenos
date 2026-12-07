@@ -58,6 +58,8 @@ export type RebindOutput = { output: string; label: string; binding: string };
 export type RecentTitle = {
   name: string;
   path: string;
+  /** 8 hex digits; "" when not known (absent in All Games). */
+  titleId?: string;
   lastPlayed: number;
   /** The game's own icon (/title-icons/ID.png), or "" if not seen yet. */
   icon: string;
@@ -179,6 +181,89 @@ export type InstalledContentGame = {
   items: InstalledContentItem[];
 };
 
+/** What a game's file says of it (Home > a recent game). */
+export type GameFileInfo = {
+  /** false: nothing could be read (the file moved, or isn't a game). */
+  read: boolean;
+  format: "executable" | "disc" | "zarchive" | "package" | "unknown";
+  /** A package's XContent type (0xD0000 Arcade, 0x7000 Games on Demand). */
+  contentType: number;
+  /** 8 hex digits, or "". */
+  mediaId: string;
+  /** xex2_version: major.minor.build.qfe packed, 0 when unknown. */
+  version: number;
+  baseVersion: number;
+  disc: number;
+  discs: number;
+  /** The regions it runs in (0xFF NTSC-U, 0xFF00 NTSC-J, 0xFF0000 PAL;
+      0xFFFFFFFF region free), null when unknown. */
+  region: number | null;
+  /** Bytes on disk; 0 for a game folder. */
+  size: number;
+};
+
+export type GamePatchSetting = "default" | "on" | "off";
+
+/** The recent game the cursor is on, as the app last read it. */
+export type GameDetails = {
+  path: string;
+  /** "" while it isn't known. */
+  titleId: string;
+  /** It is the game running now. */
+  running: boolean;
+  /** Its packages in the content folder (Manage Content's), every profile's. */
+  content: number;
+  /** The version its installed title update makes it (xex2_version), or
+      null without one. */
+  titleUpdate: number | null;
+  /** null while its file is being read. */
+  info: GameFileInfo | null;
+  /** null without a title ID. */
+  patches: {
+    setting: GamePatchSetting;
+    /** apply_patches: what "default" follows. */
+    global: boolean;
+    files: number;
+    total: number;
+    enabled: number;
+  } | null;
+};
+
+export type GamePatchEntry = { name: string; desc: string; author: string; enabled: boolean };
+
+export type GamePatchFile = {
+  file: string;
+  /** Shipped with macXenos; changing it makes the user's own copy. */
+  builtIn: boolean;
+  titleName: string;
+  /** Module hashes, 16 hex digits each. */
+  hashes: string[];
+  mediaIds: string[];
+  /** The game's executables (as last seen running) it is for. */
+  fits: string[];
+  /** Why it can't be read; "" when it can. */
+  error: string;
+  patches: GamePatchEntry[];
+};
+
+/** Game patches (a sub-blade from Home), while open. */
+export type GamePatches = {
+  titleId: string;
+  name: string;
+  setting: GamePatchSetting;
+  global: boolean;
+  running: boolean;
+  /** The user's patches folder. */
+  folder: string;
+  /** A file made for the game as this opened, as it had none; else "". */
+  created: string;
+  /** The last change that failed; each new one has a higher serial. */
+  error: { serial: number; text: string };
+  /** The game's executables as last seen running, and their hashes. */
+  modules: { name: string; hash: string }[];
+  files: GamePatchFile[];
+};
+
 /** Manage Content, while open: by game, named games A to Z first. */
 export type InstalledContent = {
   /** Deleting waits until no game runs. */
@@ -275,6 +360,10 @@ export type NativeState = {
   achievementEditor: AchievementEditor | null;
   /** Manage Content, or null while it is closed. */
   installedContent: InstalledContent | null;
+  /** The recent game the Home cursor is on, or null. */
+  gameDetails: GameDetails | null;
+  /** Game patches, or null while it is closed. */
+  gamePatches: GamePatches | null;
   dashSounds: DashSounds;
   gamerPictures: GamerPictures;
   /** The Mac's preferred languages, most preferred first (BCP 47); empty
@@ -336,6 +425,13 @@ export type NativeMessage =
   | { op: "contentReveal"; key: string }
   /** Ignored while a game runs. */
   | { op: "contentDelete"; key: string }
+  | { op: "gameDetails"; path: string; titleId: string }
+  | { op: "gamePatchSetting"; titleId: string; setting: GamePatchSetting }
+  | { op: "patchesOpen"; titleId: string; name: string }
+  | { op: "patchesClose" }
+  | { op: "patchSet"; file: string; index: number; enabled: boolean }
+  | { op: "patchesEdit"; file: string }
+  | { op: "patchesReveal"; file: string }
   | { op: "close" };
 
 type WebKitHandler = { postMessage(message: unknown): void };
@@ -474,6 +570,8 @@ function emptyState(): NativeState {
     profiles: [],
     achievementEditor: null,
     installedContent: null,
+    gameDetails: null,
+    gamePatches: null,
     dashSounds: { status: "unavailable", error: "", asked: true },
     gamerPictures: { status: "unavailable", error: "", pictures: 0, titles: 0, bytes: 0, received: 0, total: 0 },
     systemLanguages: [],

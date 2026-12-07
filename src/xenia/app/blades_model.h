@@ -10,13 +10,18 @@
 #ifndef XENIA_APP_BLADES_MODEL_H_
 #define XENIA_APP_BLADES_MODEL_H_
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "xenia/app/game_info.h"
+#include "xenia/app/game_patches.h"
 #include "xenia/app/installed_content.h"
 
 namespace xe {
@@ -84,6 +89,16 @@ class BladesModel {
   void WriteAchievementEditor(StateWriter& w);
   void WriteInstalledContent(StateWriter& w);
   void ScanInstalledContent();
+  void WriteGameDetails(StateWriter& w);
+  void WriteGamePatches(StateWriter& w);
+  void ScanGamePatches();
+  // The next game file to read, when none is being read.
+  void StartGameInfoRead();
+  // The hovered game's title ID: as the page knows it, else from its file.
+  uint32_t DetailsTitleId() const;
+  // Its installed content and title update, looked at again; true when
+  // either changed.
+  bool UpdateDetailsContent();
   void WriteApp(StateWriter& w);
 
   std::string ControllersFingerprint();
@@ -114,6 +129,37 @@ class BladesModel {
   // last time it looked (when it opened, and after a delete).
   bool content_open_ = false;
   std::vector<InstalledContent> installed_content_;
+  // Home blade: the recent game the cursor is on (its file, and its title ID
+  // as the page knows it, 0 when it doesn't), what each game file said (read
+  // off the UI thread, one at a time, kept by path) and its patches.
+  std::string details_path_;
+  uint32_t details_title_ = 0;
+  // The hovered game's packages in the content folder, and the title update
+  // the kernel would apply (its folder, read again only when that changes).
+  struct DetailsContent {
+    uint32_t title_id = 0;
+    uint32_t count = 0;
+    std::filesystem::path title_update;
+    std::optional<uint32_t> title_update_version;
+  };
+  DetailsContent details_content_;
+  std::map<std::string, GameInfo> game_info_;
+  std::string reading_path_;
+  std::future<GameInfo> reading_;
+  // Game patches (a sub-blade from Home): the game, 0 while it's closed; the
+  // file made for it when it opened with none; its files; the last change
+  // that failed, numbered so the page shows each once.
+  uint32_t patches_title_ = 0;
+  std::string patches_name_;
+  std::string patches_created_;
+  std::vector<GamePatchFile> patch_files_;
+  std::string patches_error_;
+  uint32_t patches_error_serial_ = 0;
+  // The patch files as last seen (GamePatchFilesStamp), checked about once a
+  // second, so an edit made in a text editor shows.
+  std::string details_stamp_;
+  std::string patches_stamp_;
+  std::chrono::steady_clock::time_point patches_checked_;
   // The gamer-picture download's progress last sent to the page, in tenths
   // of a percent, so Poll pushes as it moves.
   int gamer_pictures_progress_sent_ = -1;

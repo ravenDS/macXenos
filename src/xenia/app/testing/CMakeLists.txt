@@ -2,7 +2,10 @@ xe_test_suite(xenia-app-tests ${CMAKE_CURRENT_SOURCE_DIR}
   LINKS fmt xenia-base xenia-vfs
 )
 target_sources(xenia-app-tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../game_info.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/../game_library.cc
+  ${CMAKE_CURRENT_SOURCE_DIR}/../game_patches.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/../installed_content.cc
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../patcher/patch_settings.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/../storage_migration_mac.cc
 )

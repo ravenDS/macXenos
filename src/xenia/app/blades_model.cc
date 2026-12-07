@@ -28,7 +28,9 @@
 #include "rapidjson/writer.h"
 #include "third_party/tomlplusplus/toml.hpp"
 #include "xenia/app/emulator_window.h"
+#include "xenia/app/game_info.h"
 #include "xenia/app/game_library.h"
+#include "xenia/app/game_patches.h"
 #include "xenia/app/installed_content.h"
 #if XE_PLATFORM_MAC
 #include "xenia/app/controller_home_button_mac.h"
@@ -38,27 +40,29 @@
 #include "xenia/ui/updater_mac.h"
 #endif
 #include "xenia/apu/audio_media_player.h"
-#include "xenia/base/string_util.h"
-#include "xenia/base/system.h"
-#include "xenia/kernel/xam/profile_manager.h"
-#include "xenia/kernel/xam/user_tracker.h"
-#include "xenia/kernel/xam/xam_state.h"
-#include "xenia/base/utf8.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/string_util.h"
+#include "xenia/base/system.h"
+#include "xenia/base/utf8.h"
 #include "xenia/config.h"
 #include "xenia/emulator.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xam/profile_manager.h"
+#include "xenia/kernel/xam/user_tracker.h"
+#include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xconfig.h"
+#include "xenia/patcher/patch_settings.h"
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/presenter.h"
 
 #include "version.h"
 
+DECLARE_bool(apply_patches);
 DECLARE_bool(enable_xmp);
 DECLARE_bool(dashboard_sounds_asked);
 DECLARE_string(preferences_button);
@@ -750,6 +754,8 @@ void BladesModel::WriteTitles(StateWriter& w, const PlayedTitles& played) {
     w.String(entry.title_name.c_str());
     w.Key("path");
     w.String(path.c_str());
+    w.Key("titleId");
+    w.String(title_id ? fmt::format("{:08X}", title_id).c_str() : "");
     w.Key("lastPlayed");
     w.Int64(int64_t(entry.last_run_time));
     w.Key("icon");
@@ -1252,6 +1258,310 @@ void BladesModel::WriteInstalledContent(StateWriter& w) {
   w.EndObject();
 }
 
+// --- A recent game's details, and its patches --------------------------------
+
+namespace {
+
+uint32_t ParseTitleId(const std::string& text) {
+  if (text.size() != 8 ||
+      text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+    return 0;
+  }
+  return uint32_t(std::strtoul(text.c_str(), nullptr, 16));
+}
+
+const char* SettingName(patcher::TitlePatches setting) {
+  switch (setting) {
+    case patcher::TitlePatches::kOn:
+      return "on";
+    case patcher::TitlePatches::kOff:
+      return "off";
+    case patcher::TitlePatches::kDefault:
+    default:
+      return "default";
+  }
+}
+
+const char* FormatName(GameInfo::Format format) {
+  switch (format) {
+    case GameInfo::Format::kExecutable:
+      return "executable";
+    case GameInfo::Format::kDiscImage:
+      return "disc";
+    case GameInfo::Format::kZarchive:
+      return "zarchive";
+    case GameInfo::Format::kPackage:
+      return "package";
+    case GameInfo::Format::kUnknown:
+    default:
+      return "unknown";
+  }
+}
+
+}  // namespace
+
+uint32_t BladesModel::DetailsTitleId() const {
+  if (details_title_) {
+    return details_title_;
+  }
+  auto info = game_info_.find(details_path_);
+  return info != game_info_.end() ? info->second.xex.title_id : 0;
+}
+
+bool BladesModel::UpdateDetailsContent() {
+  Emulator* emulator = window_.emulator();
+  const uint32_t title_id = DetailsTitleId();
+  DetailsContent next;
+  next.title_id = title_id;
+  if (emulator && title_id) {
+    next.count = CountInstalledContent(emulator->content_root(), title_id);
+    next.title_update = FindTitleUpdate(emulator->content_root(), title_id);
+    if (!next.title_update.empty()) {
+      next.title_update_version =
+          next.title_update == details_content_.title_update &&
+                  details_content_.title_id == title_id
+              ? details_content_.title_update_version
+              : ReadTitleUpdateVersion(next.title_update);
+    }
+  }
+  const bool changed =
+      next.title_id != details_content_.title_id ||
+      next.count != details_content_.count ||
+      next.title_update != details_content_.title_update ||
+      next.title_update_version != details_content_.title_update_version;
+  details_content_ = std::move(next);
+  return changed;
+}
+
+void BladesModel::StartGameInfoRead() {
+  if (reading_.valid() || details_path_.empty() ||
+      game_info_.count(details_path_)) {
+    return;
+  }
+  reading_path_ = details_path_;
+  const std::filesystem::path path = xe::to_path(reading_path_);
+  reading_ = std::async(std::launch::async, [path] {
+    GameInfo info;
+    try {
+      info = ReadGameInfo(path);
+    } catch (const std::exception& error) {
+      XELOGW("Game details: cannot read {}: {}", xe::path_to_utf8(path),
+             error.what());
+    }
+    return info;
+  });
+}
+
+void BladesModel::WriteGameDetails(StateWriter& w) {
+  Emulator* emulator = window_.emulator();
+  w.Key("gameDetails");
+  if (details_path_.empty() || !emulator) {
+    w.Null();
+    return;
+  }
+  const uint32_t title_id = DetailsTitleId();
+  w.StartObject();
+  w.Key("path");
+  w.String(details_path_.c_str());
+  w.Key("titleId");
+  w.String(title_id ? fmt::format("{:08X}", title_id).c_str() : "");
+  w.Key("running");
+  w.Bool(title_id && emulator->is_title_open() &&
+         emulator->title_id() == title_id);
+  // Its packages in the content folder, and the title update applied to it.
+  if (details_content_.title_id != title_id) {
+    UpdateDetailsContent();
+  }
+  w.Key("content");
+  w.Uint(details_content_.count);
+  w.Key("titleUpdate");
+  if (details_content_.title_update_version) {
+    w.Uint(*details_content_.title_update_version);
+  } else {
+    w.Null();
+  }
+
+  // What the file says; null while it's being read.
+  w.Key("info");
+  auto found = game_info_.find(details_path_);
+  if (found == game_info_.end()) {
+    w.Null();
+  } else {
+    const GameInfo& info = found->second;
+    w.StartObject();
+    w.Key("read");
+    w.Bool(info.read);
+    w.Key("format");
+    w.String(FormatName(info.format));
+    w.Key("contentType");
+    w.Uint(info.content_type);
+    w.Key("mediaId");
+    w.String(info.xex.media_id
+                 ? fmt::format("{:08X}", info.xex.media_id).c_str()
+                 : "");
+    w.Key("version");
+    w.Uint(info.xex.version);
+    w.Key("baseVersion");
+    w.Uint(info.xex.base_version);
+    w.Key("disc");
+    w.Uint(info.xex.disc_number);
+    w.Key("discs");
+    w.Uint(info.xex.disc_count);
+    w.Key("region");
+    if (info.xex.region) {
+      w.Uint(*info.xex.region);
+    } else {
+      w.Null();
+    }
+    w.Key("size");
+    w.Uint64(info.size);
+    w.EndObject();
+  }
+
+  // Its patches: the game's setting, and how many it has and has on.
+  w.Key("patches");
+  if (!title_id) {
+    w.Null();
+  } else {
+    const std::filesystem::path root = emulator->storage_root();
+    const auto files =
+        ListGamePatchFiles(patcher::UserPatchesFolder(root),
+                           patcher::BuiltInPatchesFolder(), title_id);
+    size_t total = 0, enabled = 0;
+    for (const GamePatchFile& file : files) {
+      total += file.patches.size();
+      for (const GamePatch& patch : file.patches) {
+        enabled += patch.enabled ? 1 : 0;
+      }
+    }
+    w.StartObject();
+    w.Key("setting");
+    w.String(SettingName(patcher::GetTitlePatches(root, title_id)));
+    w.Key("global");
+    w.Bool(cvars::apply_patches);
+    w.Key("files");
+    w.Uint(uint32_t(files.size()));
+    w.Key("total");
+    w.Uint(uint32_t(total));
+    w.Key("enabled");
+    w.Uint(uint32_t(enabled));
+    w.EndObject();
+  }
+  w.EndObject();
+}
+
+void BladesModel::ScanGamePatches() {
+  Emulator* emulator = window_.emulator();
+  if (!emulator || !patches_title_) {
+    patch_files_.clear();
+    return;
+  }
+  const std::filesystem::path root = emulator->storage_root();
+  patch_files_ =
+      ListGamePatchFiles(patcher::UserPatchesFolder(root),
+                         patcher::BuiltInPatchesFolder(), patches_title_);
+  patches_stamp_ =
+      GamePatchFilesStamp(patcher::UserPatchesFolder(root),
+                          patcher::BuiltInPatchesFolder(), patches_title_);
+}
+
+void BladesModel::WriteGamePatches(StateWriter& w) {
+  Emulator* emulator = window_.emulator();
+  w.Key("gamePatches");
+  if (!patches_title_ || !emulator) {
+    w.Null();
+    return;
+  }
+  const std::filesystem::path root = emulator->storage_root();
+  const auto modules = patcher::GetTitleModules(root, patches_title_);
+  w.StartObject();
+  w.Key("titleId");
+  w.String(fmt::format("{:08X}", patches_title_).c_str());
+  w.Key("name");
+  w.String(patches_name_.c_str());
+  w.Key("setting");
+  w.String(SettingName(patcher::GetTitlePatches(root, patches_title_)));
+  w.Key("global");
+  w.Bool(cvars::apply_patches);
+  w.Key("running");
+  w.Bool(emulator->is_title_open() && emulator->title_id() == patches_title_);
+  w.Key("folder");
+  w.String(xe::path_to_utf8(patcher::UserPatchesFolder(root)).c_str());
+  w.Key("created");
+  w.String(patches_created_.c_str());
+  w.Key("error");
+  w.StartObject();
+  w.Key("serial");
+  w.Uint(patches_error_serial_);
+  w.Key("text");
+  w.String(patches_error_.c_str());
+  w.EndObject();
+  w.Key("modules");
+  w.StartArray();
+  for (const patcher::TitleModule& module : modules) {
+    w.StartObject();
+    w.Key("name");
+    w.String(module.name.c_str());
+    w.Key("hash");
+    w.String(fmt::format("{:016X}", module.hash).c_str());
+    w.EndObject();
+  }
+  w.EndArray();
+  w.Key("files");
+  w.StartArray();
+  for (const GamePatchFile& file : patch_files_) {
+    w.StartObject();
+    w.Key("file");
+    w.String(file.file_name.c_str());
+    w.Key("builtIn");
+    w.Bool(file.built_in);
+    w.Key("titleName");
+    w.String(file.title_name.c_str());
+    w.Key("hashes");
+    w.StartArray();
+    for (uint64_t hash : file.hashes) {
+      w.String(fmt::format("{:016X}", hash).c_str());
+    }
+    w.EndArray();
+    w.Key("mediaIds");
+    w.StartArray();
+    for (const std::string& media_id : file.media_ids) {
+      w.String(media_id.c_str());
+    }
+    w.EndArray();
+    // The executables it's for, of those the game was seen to run.
+    w.Key("fits");
+    w.StartArray();
+    for (const patcher::TitleModule& module : modules) {
+      if (std::find(file.hashes.begin(), file.hashes.end(), module.hash) !=
+          file.hashes.end()) {
+        w.String(module.name.c_str());
+      }
+    }
+    w.EndArray();
+    w.Key("error");
+    w.String(file.error.c_str());
+    w.Key("patches");
+    w.StartArray();
+    for (const GamePatch& patch : file.patches) {
+      w.StartObject();
+      w.Key("name");
+      w.String(patch.name.c_str());
+      w.Key("desc");
+      w.String(patch.description.c_str());
+      w.Key("author");
+      w.String(patch.author.c_str());
+      w.Key("enabled");
+      w.Bool(patch.enabled);
+      w.EndObject();
+    }
+    w.EndArray();
+    w.EndObject();
+  }
+  w.EndArray();
+  w.EndObject();
+}
+
 // --- Gamer pictures ------------------------------------------------------------
 
 std::filesystem::path BladesModel::ProfileFolder(uint64_t xuid) {
@@ -1507,6 +1817,8 @@ std::string BladesModel::BuildStateJson() {
   WriteProfiles(w);
   WriteAchievementEditor(w);
   WriteInstalledContent(w);
+  WriteGameDetails(w);
+  WriteGamePatches(w);
   WriteApp(w);
   w.EndObject();
   last_controllers_ = ControllersFingerprint();
@@ -1776,6 +2088,115 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
     return Result::kPush;
   }
 
+  // A recent game's details (Home blade): the one the cursor is on.
+  if (op == "gameDetails") {
+    details_path_ = string_member("path");
+    details_title_ = ParseTitleId(string_member("titleId"));
+    details_stamp_.clear();
+    StartGameInfoRead();
+    return Result::kPush;
+  }
+
+  // Game patches: a game's own setting, and its patch files.
+  if (op == "gamePatchSetting" || op.rfind("patches", 0) == 0 ||
+      op == "patchSet") {
+    if (!emulator) {
+      return Result::kNone;
+    }
+    const std::filesystem::path root = emulator->storage_root();
+    const std::filesystem::path user = patcher::UserPatchesFolder(root);
+    if (op == "gamePatchSetting") {
+      const uint32_t title_id = ParseTitleId(string_member("titleId"));
+      const std::string setting = string_member("setting");
+      if (!title_id) {
+        return Result::kPush;
+      }
+      const patcher::TitlePatches value =
+          setting == "on"    ? patcher::TitlePatches::kOn
+          : setting == "off" ? patcher::TitlePatches::kOff
+                             : patcher::TitlePatches::kDefault;
+      if (patcher::SetTitlePatches(root, title_id, value)) {
+        XELOGI("Game patches: {:08X} set to {}", title_id, SettingName(value));
+      }
+      return Result::kPush;
+    }
+    if (op == "patchesOpen") {
+      patches_title_ = ParseTitleId(string_member("titleId"));
+      patches_name_ = string_member("name");
+      patches_created_.clear();
+      patches_error_.clear();
+      ScanGamePatches();
+      // None yet: one to fill in.
+      if (patches_title_ && patch_files_.empty()) {
+        std::string error;
+        if (auto created = CreateGamePatchFile(
+                user, patches_title_, patches_name_,
+                patcher::GetTitleModules(root, patches_title_), &error)) {
+          patches_created_ = xe::path_to_utf8(created->filename());
+        } else {
+          XELOGW("Game patches: cannot create a file for {:08X}: {}",
+                 patches_title_, error);
+          patches_error_ = error;
+          ++patches_error_serial_;
+        }
+        ScanGamePatches();
+      }
+      return Result::kPush;
+    }
+    if (op == "patchesClose") {
+      patches_title_ = 0;
+      patches_name_.clear();
+      patches_created_.clear();
+      patch_files_.clear();
+      return Result::kPush;
+    }
+    // The rest name one of the open game's files.
+    const std::string name = string_member("file");
+    auto file = std::find_if(
+        patch_files_.begin(), patch_files_.end(),
+        [&](const GamePatchFile& f) { return f.file_name == name; });
+    if (op == "patchesReveal") {
+      LaunchFileExplorer(file != patch_files_.end() ? file->path : user);
+      return Result::kNone;
+    }
+    if (file == patch_files_.end()) {
+      XELOGW("Blades: no patch file {}", name);
+      ScanGamePatches();
+      return Result::kPush;
+    }
+    if (op == "patchesEdit") {
+      // A built-in file is edited as the user's own copy.
+      std::filesystem::path path = file->path;
+      if (file->built_in) {
+        std::error_code ec;
+        std::filesystem::create_directories(user, ec);
+        path = user / file->path.filename();
+        if (!std::filesystem::exists(path, ec)) {
+          std::filesystem::copy_file(file->path, path, ec);
+        }
+        ScanGamePatches();
+      }
+      LaunchTextEditor(path);
+      return Result::kPush;
+    }
+    if (op == "patchSet") {
+      const int index = int_member("index", -1);
+      const bool enabled = message.HasMember("enabled") &&
+                           message["enabled"].IsBool() &&
+                           message["enabled"].GetBool();
+      std::string error;
+      if (index < 0 || !SetGamePatchEnabled(user, *file, size_t(index), enabled,
+                                            nullptr, &error)) {
+        XELOGW("Game patches: cannot change {}: {}", name, error);
+        patches_error_ = error.empty() ? "no such patch" : error;
+        ++patches_error_serial_;
+      }
+      ScanGamePatches();
+      return Result::kPush;
+    }
+    return Result::kNone;
+  }
+
   // Manage Content (Home blade).
   if (op == "contentOpen" || op == "contentClose" || op == "contentReveal" ||
       op == "contentDelete") {
@@ -1812,6 +2233,7 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
     DeleteInstalledContent(emulator->content_root(),
                            emulator->content_info_root(), *content);
     ScanInstalledContent();
+    UpdateDetailsContent();
     return Result::kPush;
   }
 
@@ -2160,6 +2582,41 @@ bool BladesModel::Poll() {
   }
   if (ControllersFingerprint() != last_controllers_) {
     push = true;
+  }
+  // A game file read: kept, and the next one started.
+  if (reading_.valid() &&
+      reading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    game_info_[reading_path_] = reading_.get();
+    reading_path_.clear();
+    StartGameInfoRead();
+    push = true;
+  }
+  // A patch file changed (in a text editor, say), about once a second.
+  if (emulator && (patches_title_ || !details_path_.empty())) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - patches_checked_ >= std::chrono::seconds(1)) {
+      patches_checked_ = now;
+      const std::filesystem::path root = emulator->storage_root();
+      const std::filesystem::path user = patcher::UserPatchesFolder(root);
+      const std::filesystem::path built_in = patcher::BuiltInPatchesFolder();
+      if (patches_title_ &&
+          GamePatchFilesStamp(user, built_in, patches_title_) !=
+              patches_stamp_) {
+        ScanGamePatches();
+        push = true;
+      }
+      if (const uint32_t title_id = DetailsTitleId()) {
+        std::string stamp = GamePatchFilesStamp(user, built_in, title_id);
+        if (stamp != details_stamp_) {
+          push = push || !details_stamp_.empty();
+          details_stamp_ = std::move(stamp);
+        }
+        // Content installed or deleted since.
+        if (UpdateDetailsContent()) {
+          push = true;
+        }
+      }
+    }
   }
 #if XE_PLATFORM_MAC
   // A gamer-picture download moving on (or turning to installing).

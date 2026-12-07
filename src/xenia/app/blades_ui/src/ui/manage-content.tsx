@@ -14,9 +14,16 @@ import { formatNumber, t, type MessageKey } from "../i18n";
  * ones A to Z, then a game's packages, each with its license mask. A shows the highlighted package in
  * Finder; X deletes it (pressed twice); B goes back a level. Deleting waits
  * until no game runs: a game may have the package open.
+ *
+ * Opened from a recent game on Home, it starts at that game's packages, and
+ * B from there goes back to Home.
  */
 
-export function openManageContent() {
+// The game Manage Content opens on; "" for the list of games.
+let openFor = "";
+
+export function openManageContent(titleId = "") {
+  openFor = titleId;
   send({ op: "contentOpen" });
   openSubBlade("manage-content");
 }
@@ -139,6 +146,8 @@ export function ManageContent({ tone }: { tone: BladeTone }) {
   const content = isOpen ? installedContent : last.current;
 
   const [openGame, setOpenGame] = useState("");
+  // The game it was opened on, if any.
+  const [cameFor, setCameFor] = useState("");
   const [lastGame, setLastGame] = useState(0);
   const [armed, setArmed] = useState("");
   // The highlighted row, for X.
@@ -150,7 +159,8 @@ export function ManageContent({ tone }: { tone: BladeTone }) {
   useEffect(() => {
     if (isOpen) {
       wasOpen.current = true;
-      setOpenGame("");
+      setOpenGame(openFor);
+      setCameFor(openFor);
       setLastGame(0);
       setArmed("");
       return;
@@ -231,7 +241,8 @@ export function ManageContent({ tone }: { tone: BladeTone }) {
       }}
       onBack={() => {
         setArmed("");
-        if (!game) return false;
+        // Opened on this game: back to Home.
+        if (!game || game.id === cameFor) return false;
         setOpenGame("");
         return true;
       }}

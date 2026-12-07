@@ -41,6 +41,8 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
   const theme = useTheme();
   // While A has a pane's sub-menu open, the legend reads Back (B).
   const [submenu, setSubmenu] = useState(false);
+  // X's label on the focused row, when X opens its pane's options.
+  const [paneOptions, setPaneOptions] = useState<string | undefined>(undefined);
 
   return (
     <section
@@ -110,6 +112,7 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
             feature={blade.feature}
             active={state === "open"}
             onSubmenuChange={setSubmenu}
+            onPaneOptionsChange={setPaneOptions}
           />
         </div>
 
@@ -123,7 +126,20 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
           <span className="flex items-center gap-[clamp(14px,2vw,28px)]">
             <LegendStack
               side="left"
-              entries={[{ button: "y", label: t(theme === "dark" ? "legend.day" : "legend.night"), onClick: toggleTheme }]}
+              entries={[
+                { button: "y", label: t(theme === "dark" ? "legend.day" : "legend.night"), onClick: toggleTheme },
+                ...(paneOptions && !submenu && state === "open"
+                  ? [
+                      {
+                        button: "x" as const,
+                        label: paneOptions,
+                        // The key's own path (blade-menu.tsx), from the page.
+                        onClick: () =>
+                          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }))
+                      }
+                    ]
+                  : [])
+              ]}
             />
             <span className="legend-hint inline-flex items-center gap-1.5 text-[0.78em] max-[560px]:hidden">
               <kbd className="legend-key font-ui grid h-[1.4em] min-w-[1.4em] place-items-center rounded-[5px] px-1 leading-none">

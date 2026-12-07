@@ -5,6 +5,10 @@ import type {
   AchievementEditor,
   Cvar,
   CvarName,
+  GameDetails,
+  GameFileInfo,
+  GamePatchFile,
+  GamePatchSetting,
   InstalledContentGame,
   NativeMessage,
   NativeState
@@ -98,15 +102,15 @@ export function mockState(): NativeState {
     },
     timeScalar: 1,
     recentTitles: [
-      { name: "Sonic Generations", path: "/Games/Sonic Generations (World).iso", lastPlayed: 1791530000, icon: "/macxenos-icon-dark.webp", achievements: { unlocked: 12, total: 50, score: 175, maxScore: 1000 } },
-      { name: "Just Cause 2", path: "/Games/Just Cause 2.iso", lastPlayed: 1791440000, icon: "", achievements: { unlocked: 3, total: 49, score: 45, maxScore: 1000 } },
-      { name: "Viva Piñata", path: "/Games/Viva Pinata.iso", lastPlayed: 1790900000, icon: "" },
-      { name: "Red Dead Redemption", path: "/Games/Red Dead Redemption.iso", lastPlayed: 1790500000, icon: "", achievements: { unlocked: 0, total: 50, score: 0, maxScore: 1000 } },
-      { name: "Gears of War 3", path: "/Games/Gears of War 3.iso", lastPlayed: 1790100000, icon: "", achievements: { unlocked: 7, total: 50, score: 80, maxScore: 1000 } },
-      { name: "Halo 3", path: "/Games/Halo 3.iso", lastPlayed: 1789900000, icon: "", achievements: { unlocked: 1, total: 49, score: 5, maxScore: 1000 } },
-      { name: "Assassin's Creed", path: "/Games/Assassins Creed.iso", lastPlayed: 1789000000, icon: "" },
-      { name: "Ultra Street Fighter IV", path: "/Games/USF4.iso", lastPlayed: 1788000000, icon: "", achievements: { unlocked: 20, total: 50, score: 310, maxScore: 1000 } },
-      { name: "LEGO Star Wars II", path: "/Games/LEGO Star Wars II.iso", lastPlayed: 1787000000, icon: "" }
+      { name: "Sonic Generations", path: "/Games/Sonic Generations (World).iso", titleId: "534507F6", lastPlayed: 1791530000, icon: "/macxenos-icon-dark.webp", achievements: { unlocked: 12, total: 50, score: 175, maxScore: 1000 } },
+      { name: "Just Cause 2", path: "/Games/Just Cause 2.iso", titleId: "535107E4", lastPlayed: 1791440000, icon: "", achievements: { unlocked: 3, total: 49, score: 45, maxScore: 1000 } },
+      { name: "Viva Piñata", path: "/Games/Viva Pinata.iso", titleId: "", lastPlayed: 1790900000, icon: "" },
+      { name: "Red Dead Redemption", path: "/Games/Red Dead Redemption.iso", titleId: "5454082B", lastPlayed: 1790500000, icon: "", achievements: { unlocked: 0, total: 50, score: 0, maxScore: 1000 } },
+      { name: "Gears of War 3", path: "/Games/Gears of War 3.iso", titleId: "4D5308AB", lastPlayed: 1790100000, icon: "", achievements: { unlocked: 7, total: 50, score: 80, maxScore: 1000 } },
+      { name: "Halo 3", path: "/Games/Halo 3.iso", titleId: "4D5307E6", lastPlayed: 1789900000, icon: "", achievements: { unlocked: 1, total: 49, score: 5, maxScore: 1000 } },
+      { name: "Assassin's Creed", path: "/Games/Assassins Creed.iso", titleId: "555307DC", lastPlayed: 1789000000, icon: "" },
+      { name: "Ultra Street Fighter IV", path: "/Games/USF4.iso", titleId: "434307DE", lastPlayed: 1788000000, icon: "", achievements: { unlocked: 20, total: 50, score: 310, maxScore: 1000 } },
+      { name: "LEGO Star Wars II", path: "/Games/LEGO Star Wars II.iso", titleId: "", lastPlayed: 1787000000, icon: "" }
     ],
     gameFolders: { folders: ["/Volumes/Plex/Emulation/Xbox 360 Decompressed"], scanning: false, found: 0, checked: 0, total: 0 },
     musicPlayer: { available: false, state: "idle", volume: 1 },
@@ -123,6 +127,8 @@ export function mockState(): NativeState {
     },
     achievementEditor: null,
     installedContent: null,
+    gameDetails: null,
+    gamePatches: null,
     profiles: [
       {
         xuid: "E030000012345678",
@@ -357,6 +363,121 @@ let mockContent: InstalledContentGame[] = [
   }
 ];
 
+// Game patches: what each game's file says, its patch files and its setting.
+const mockFileInfo = (path: string): { titleId: string; info: GameFileInfo } => {
+  const base: GameFileInfo = {
+    read: true,
+    format: "disc",
+    contentType: 0,
+    mediaId: "2E8C1B6A",
+    version: 0x20005000,
+    baseVersion: 0x20000000,
+    disc: 1,
+    discs: 1,
+    region: 0xffffffff,
+    size: 7_838_695_424
+  };
+  if (path.includes("LEGO")) return { titleId: "", info: { ...base, read: false, format: "unknown", region: null, size: 0 } };
+  if (path.includes("Viva")) return { titleId: "4D5307D3", info: { ...base, region: 0x00ff00ff, mediaId: "5A9F0C11" } };
+  if (path.includes("Red Dead")) return { titleId: "", info: { ...base, disc: 1, discs: 2, region: 0x000000ff } };
+  return { titleId: "", info: base };
+};
+
+const MODULES: Record<string, { name: string; hash: string }[]> = {
+  "534507F6": [{ name: "default.xex", hash: "8D3E2F1A5B6C7D90" }],
+  "4D5307E6": [
+    { name: "default.xex", hash: "1A2B3C4D5E6F7081" },
+    { name: "mainmenu.xex", hash: "9F8E7D6C5B4A3921" }
+  ]
+};
+
+const patchFile = (file: string, titleName: string, hashes: string[], patches: GamePatchFile["patches"], builtIn = false): GamePatchFile => ({
+  file,
+  builtIn,
+  titleName,
+  hashes,
+  mediaIds: [],
+  fits: [],
+  error: "",
+  patches
+});
+
+let mockPatchFiles: Record<string, GamePatchFile[]> = {
+  "534507F6": [
+    patchFile("534507F6 - Sonic Generations.patch.toml", "Sonic Generations", ["8D3E2F1A5B6C7D90"], [
+      { name: "Unlock FPS", desc: "Removes the 30 fps cap.\nNeeds vsync off.", author: "Someone", enabled: false },
+      { name: "Disable motion blur", desc: "", author: "Another", enabled: true },
+      { name: "Skip intro videos", desc: "Goes straight to the title screen.", author: "Someone", enabled: false }
+    ])
+  ],
+  "4D5307E6": [
+    patchFile("4D5307E6 - Halo 3.patch.toml", "Halo 3", ["1A2B3C4D5E6F7081"], [
+      { name: "60 FPS", desc: "Doubles the frame rate.", author: "macXenos", enabled: false }
+    ], true),
+    patchFile("4D5307E6 - Halo 3 (TU0).patch.toml", "Halo 3", ["0000111122223333"], [
+      { name: "Widescreen fix", desc: "", author: "Someone", enabled: false }
+    ])
+  ]
+};
+const mockPatchSettings: Record<string, GamePatchSetting> = {};
+
+const withFits = (titleId: string) =>
+  (mockPatchFiles[titleId] ?? []).map((file) => ({
+    ...file,
+    fits: (MODULES[titleId] ?? []).filter((m) => file.hashes.includes(m.hash)).map((m) => m.name)
+  }));
+
+const TITLE_UPDATES: Record<string, number> = { "4D5307E6": 0x20000300 };
+
+function mockDetails(state: NativeState, path: string, titleId: string): GameDetails {
+  const read = mockFileInfo(path);
+  const id = titleId || read.titleId;
+  const files = mockPatchFiles[id] ?? [];
+  return {
+    path,
+    titleId: id,
+    running: false,
+    content: mockContent.find((game) => game.id === id)?.items.length ?? 0,
+    titleUpdate: TITLE_UPDATES[id] ?? null,
+    info: read.info,
+    patches: id
+      ? {
+          setting: mockPatchSettings[id] ?? "default",
+          global: Boolean(state.cvars.apply_patches?.value ?? true),
+          files: files.length,
+          total: files.reduce((sum, f) => sum + f.patches.length, 0),
+          enabled: files.reduce((sum, f) => sum + f.patches.filter((p) => p.enabled).length, 0)
+        }
+      : null
+  };
+}
+
+function mockGamePatches(state: NativeState, titleId: string, name: string, created = "") {
+  return {
+    titleId,
+    name,
+    setting: mockPatchSettings[titleId] ?? "default",
+    global: Boolean(state.cvars.apply_patches?.value ?? true),
+    running: false,
+    folder: "/Users/you/Library/Application Support/macXenos/patches",
+    created,
+    error: state.gamePatches?.error ?? { serial: 0, text: "" },
+    modules: MODULES[titleId] ?? [],
+    files: withFits(titleId)
+  };
+}
+
+// Both the open sub-blade and the hovered game, after a change.
+function refreshPatches(state: NativeState): NativeState {
+  const details = state.gameDetails;
+  const patches = state.gamePatches;
+  return {
+    ...state,
+    gameDetails: details ? mockDetails(state, details.path, details.titleId) : null,
+    gamePatches: patches ? { ...mockGamePatches(state, patches.titleId, patches.name, patches.created), error: patches.error } : null
+  };
+}
+
 const mockInstalledContent = (state: NativeState) => ({
   editable: !state.titleOpen,
   games: mockContent.map((game) => ({ ...game, items: [...game.items] }))
@@ -460,6 +581,45 @@ export function mockApply(state: NativeState, message: NativeMessage): NativeSta
       );
       return { ...state, achievementEditor: mockEditor(state, editor.xuid, editor.title?.id ?? "") };
     }
+    case "gameDetails":
+      return { ...state, gameDetails: message.path ? mockDetails(state, message.path, message.titleId) : null };
+    case "gamePatchSetting":
+      if (message.setting === "default") delete mockPatchSettings[message.titleId];
+      else mockPatchSettings[message.titleId] = message.setting;
+      return refreshPatches(state);
+    case "patchesOpen": {
+      let created = "";
+      if (!mockPatchFiles[message.titleId]?.length) {
+        created = `${message.titleId} - ${message.name.replace(/[/\\:*?"<>|]/g, "")}.patch.toml`;
+        const hashes = (MODULES[message.titleId] ?? []).map((m) => m.hash);
+        mockPatchFiles = { ...mockPatchFiles, [message.titleId]: [patchFile(created, message.name, hashes, [])] };
+      }
+      return { ...state, gamePatches: mockGamePatches(state, message.titleId, message.name, created) };
+    }
+    case "patchesClose":
+      return { ...state, gamePatches: null };
+    case "patchSet":
+    case "patchesEdit": {
+      const titleId = state.gamePatches?.titleId ?? "";
+      mockPatchFiles = {
+        ...mockPatchFiles,
+        [titleId]: (mockPatchFiles[titleId] ?? []).map((file) =>
+          file.file !== message.file
+            ? file
+            : {
+                ...file,
+                builtIn: false,
+                patches:
+                  message.op === "patchSet"
+                    ? file.patches.map((p, i) => (i === message.index ? { ...p, enabled: message.enabled } : p))
+                    : file.patches
+              }
+        )
+      };
+      return refreshPatches(state);
+    }
+    case "patchesReveal":
+      return state;
     case "contentOpen":
       return { ...state, installedContent: mockInstalledContent(state) };
     case "contentClose":
@@ -471,7 +631,7 @@ export function mockApply(state: NativeState, message: NativeMessage): NativeSta
       mockContent = mockContent
         .map((game) => ({ ...game, items: game.items.filter((i) => i.key !== message.key) }))
         .filter((game) => game.items.length);
-      return { ...state, installedContent: mockInstalledContent(state) };
+      return refreshPatches({ ...state, installedContent: mockInstalledContent(state) });
     case "profileSignIn":
       return {
         ...state,
