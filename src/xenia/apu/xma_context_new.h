@@ -108,6 +108,9 @@ class XmaContextNew : public XmaContext {
   void Consume(RingBuffer* XE_RESTRICT output_rb,
                const XMA_CONTEXT_DATA* const XE_RESTRICT data);
 
+  // Whether the read offset is on the loop end of a context that loops.
+  static bool IsAtLoopEnd(const XMA_CONTEXT_DATA& data);
+  // Back to the loop start after the loop end frame is decoded.
   void UpdateLoopStatus(XMA_CONTEXT_DATA* data);
   int PrepareDecoder(int sample_rate, bool is_two_channel);
   void PreparePacket(const uint32_t frame_size, const uint32_t frame_padding);

@@ -422,15 +422,10 @@ void XmaContextNew::Decode(XMA_CONTEXT_DATA* data) {
 
   input_buffer_.fill(0);
 
-  // Detect if we're about to decode the loop end frame (before
-  // UpdateLoopStatus may reset the offset).
-  bool is_loop_end_frame = false;
-  if (data->loop_count > 0) {
-    const uint32_t loop_end = std::max(kBitsPerPacketHeader, data->loop_end);
-    is_loop_end_frame = (data->input_buffer_read_offset == loop_end);
-  }
-
-  UpdateLoopStatus(data);
+  // The loop end frame is decoded like any other, its output cut after
+  // loop_subframe_end, and the read offset goes back to the loop start only
+  // once it is (UpdateLoopStatus, where the next offset is chosen).
+  const bool is_loop_end_frame = IsAtLoopEnd(*data);
 
   if (!data->output_buffer_block_count) {
     XELOGE("XmaContext {}: Error - Received 0 for output_buffer_block_count!",
@@ -626,15 +621,16 @@ void XmaContextNew::Decode(XMA_CONTEXT_DATA* data) {
     // Loop start: skip leading subframes per loop_subframe_skip.
     // Reducing remaining shifts the read offset forward in Consume().
     const bool loop_start_frame = loop_start_skip_pending_;
+    // A skip of 4 leaves the whole frame out: it was decoded for the overlap
+    // it gives the next one.
     if (loop_start_skip_pending_) {
       const uint8_t skip = data->loop_subframe_skip << data->is_stereo;
-      if (skip < current_frame_remaining_subframes_) {
-        XELOGAPU(
-            "XmaContext {}: Loop start - skipping {} leading subframes "
-            "(loop_subframe_skip={})",
-            id(), skip, data->loop_subframe_skip);
-        current_frame_remaining_subframes_ -= skip;
-      }
+      XELOGAPU(
+          "XmaContext {}: Loop start - skipping {} leading subframes "
+          "(loop_subframe_skip={})",
+          id(), skip, data->loop_subframe_skip);
+      current_frame_remaining_subframes_ -=
+          std::min(skip, current_frame_remaining_subframes_);
       loop_start_skip_pending_ = false;
     }
 
@@ -658,6 +654,11 @@ void XmaContextNew::Decode(XMA_CONTEXT_DATA* data) {
   }
 
   // Compute where to go next.
+  if (is_loop_end_frame) {
+    UpdateLoopStatus(data);
+    return;
+  }
+
   if (!packet_info.isLastFrameInPacket()) {
     const uint32_t next_frame_offset =
         (data->input_buffer_read_offset + bits_to_copy) % kBitsPerPacket;
@@ -784,21 +785,22 @@ void XmaContextNew::ApplyFrameTrim(const XMA_CONTEXT_DATA* data,
       uint8_t(lead << data->is_stereo), current_frame_remaining_subframes_);
 }
 
+bool XmaContextNew::IsAtLoopEnd(const XMA_CONTEXT_DATA& data) {
+  // A loop end inside the packet header means the stream has no loop.
+  return data.loop_count && data.loop_end >= kBitsPerPacketHeader &&
+         data.input_buffer_read_offset == data.loop_end;
+}
+
 void XmaContextNew::UpdateLoopStatus(XMA_CONTEXT_DATA* data) {
-  if (data->loop_count == 0) {
+  if (!IsAtLoopEnd(*data)) {
     return;
   }
 
   const uint32_t loop_start = std::max(kBitsPerPacketHeader, data->loop_start);
-  const uint32_t loop_end = std::max(kBitsPerPacketHeader, data->loop_end);
 
   XELOGAPU("XmaContext {}: Looped Data: {} < {} (Start: {}) Remaining: {}",
            id(), data->input_buffer_read_offset, data->loop_end,
            data->loop_start, data->loop_count);
-
-  if (data->input_buffer_read_offset != loop_end) {
-    return;
-  }
 
   data->input_buffer_read_offset = loop_start;
   loop_start_skip_pending_ = true;

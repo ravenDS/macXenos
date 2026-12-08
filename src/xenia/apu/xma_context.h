@@ -63,10 +63,14 @@ struct XMA_CONTEXT_DATA {
   uint32_t input_buffer_1_packet_count : 12;  // XMASetInputBuffer1, number of
                                               // 2KB packets. Max 4095 packets.
                                               // These packets form a block.
-  uint32_t loop_subframe_start : 2;           // +12bit, XMASetLoopData
-  uint32_t loop_subframe_end : 3;             // +14bit, XMASetLoopData
-  uint32_t loop_subframe_skip : 3;            // +17bit, XMASetLoopData might be
-                                              // subframe_decode_count
+  // XMASetLoopData LoopSubframeEnd: the last subframe (0-3, inclusive) the
+  // loop end frame plays before the loop goes back to its start.
+  uint32_t loop_subframe_end : 2;  // +12bit
+  uint32_t : 3;                    // +14bit, written by nothing
+  // XMASetLoopData LoopSubframeSkip: subframes (1-4) left out of the loop
+  // start frame. 4 leaves out all of it: a loop starting on a frame boundary
+  // points at the frame before, decoded only for its overlap.
+  uint32_t loop_subframe_skip : 3;            // +17bit
   uint32_t subframe_decode_count : 4;         // +20bit
   uint32_t decode_subframe : 3;        // +24bit, subframe of the frame at
                                        // input_buffer_read_offset to start
