@@ -753,9 +753,10 @@ X_STATUS XThread::Exit(int exit_code) {
   xboxkrnl::xeKeKfReleaseSpinLock(cpu_context, &kprocess->thread_list_spinlock,
                                   old_irql);
 
-  HwThreadTurns::End(this);
-
+  // Thread detach code in the modules runs as this thread, in its turn.
   kernel_state()->OnThreadExit(this);
+
+  HwThreadTurns::End(this);
 
   // Notify processor of our exit.
   emulator()->processor()->OnThreadExit(thread_id_);
@@ -1103,11 +1104,13 @@ void XThread::CheckQuantumAndDecay() {
     new_priority = base_priority_;
   }
   if (new_priority != priority_) {
+    const int32_t old_priority = priority_;
     priority_ = new_priority;
     if (is_guest_thread()) {
       guest_object<X_KTHREAD>()->priority = static_cast<uint8_t>(new_priority);
     }
     thread_->set_priority(GuestPriorityToHost(new_priority));
+    HwThreadTurns::PriorityChanged(this, old_priority, new_priority);
   }
   quantum_start_ms_ = now;
 }

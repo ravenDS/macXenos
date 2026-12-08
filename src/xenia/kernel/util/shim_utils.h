@@ -20,6 +20,7 @@
 #include "xenia/base/string_buffer.h"
 #include "xenia/cpu/export_resolver.h"
 #include "xenia/cpu/ppc/ppc_context.h"
+#include "xenia/kernel/hw_thread_turns.h"
 #include "xenia/kernel/kernel_flags.h"
 #include "xenia/kernel/kernel_state.h"
 
@@ -587,6 +588,8 @@ struct ExportRegistrerHelper {
             // TODO(benvanik): log result.
           }
         }
+        // Back to guest code: the turns may have changed under the thread.
+        HwThreadTurns::Checkpoint(ppc_context);
       }
     };
     struct Y {
@@ -605,6 +608,7 @@ struct ExportRegistrerHelper {
                                std::make_index_sequence<sizeof...(Ps)>());
           result.Store(ppc_context);
         }
+        HwThreadTurns::Checkpoint(ppc_context);
       }
     };
     export_entry->function_data.trampoline = &X::Trampoline;

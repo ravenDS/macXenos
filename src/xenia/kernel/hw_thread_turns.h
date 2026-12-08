@@ -13,6 +13,12 @@
 #include <cstdint>
 
 namespace xe {
+namespace cpu {
+namespace ppc {
+struct PPCContext_s;
+typedef PPCContext_s PPCContext;
+}  // namespace ppc
+}  // namespace cpu
 namespace kernel {
 
 class XThread;
@@ -38,6 +44,15 @@ class XThread;
 // priority 18. The console does not time-slice priority 18 and above; the
 // takeover still applies there, as the way out for a thread held up on the
 // host (file I/O, a dialog) where the console would have blocked in a wait.
+//
+// The console switches threads at any instruction; here a running thread can
+// only be stopped where it calls the kernel. A thread whose turn changed while
+// it ran (taken over, given up by a suspend or a priority change from another
+// thread, its priority decayed) takes the turn it should have when its next
+// kernel call returns to guest code, waiting in line if another thread has
+// it, unless it is at raised IRQL (holding a spinlock), where the console
+// does not switch either. Guest code that never calls the kernel is only
+// stopped by the quantum takeover.
 class HwThreadTurns {
  public:
   // The current thread runs guest code from here: takes the turn it should
@@ -45,7 +60,9 @@ class HwThreadTurns {
   // one it should not have (its priority or hardware thread changed).
   static void Begin(XThread* thread);
   // The thread stops running guest code (a blocking wait, a sleep, a suspend,
-  // the end): its turn goes to the first thread waiting for it.
+  // the end): its turn goes to the first thread waiting for it. From another
+  // thread, also takes the thread out of the line it waits in, and has it take
+  // the turn it should have at its next kernel call.
   static void End(XThread* thread);
   // Sleep(0) and NtYieldExecution: the first thread waiting for the turn runs
   // before this one, which waits in line behind it, as on the console.
@@ -54,8 +71,16 @@ class HwThreadTurns {
   static bool Holds(XThread* thread);
   // The thread's priority or hardware thread was changed. The current thread
   // takes the turn it should have now (Begin); another thread loses its turn
-  // (End) and takes the new one when it next runs after a wait.
+  // (End) and takes the new one at its next kernel call.
   static void Update(XThread* thread);
+  // The thread's priority changed without the turns being updated (the
+  // quantum decay, from the clock): it takes the turn it should have at its
+  // next kernel call. Lock free.
+  static void PriorityChanged(XThread* thread, int32_t old_priority,
+                              int32_t new_priority);
+  // Every kernel call, when it returns to guest code: the current thread
+  // takes the turn it should have if its turn changed while it ran.
+  static void Checkpoint(cpu::ppc::PPCContext* context);
 
   // Gives the turn up for a wait that can block and takes it again when the
   // wait is over (Begin), after any priority boost from it. Not when the wait
