@@ -10,6 +10,7 @@
 #include "xenia/kernel/xobject.h"
 
 #include "xenia/base/byte_stream.h"
+#include "xenia/kernel/hw_thread_turns.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
@@ -282,11 +283,26 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
                         TimeoutTicksToMs(*opt_timeout)))
                   : std::chrono::milliseconds::max();
 
+  // A thread with its turn on its hardware thread (HwThreadTurns) keeps it
+  // when the wait does not block: the console only switches threads when one
+  // blocks.
+  XThread* waiting_thread = XThread::GetCurrentThread();
+  const bool may_block = timeout_ms.count() != 0;
+  xe::threading::WaitResult result = xe::threading::WaitResult::kTimeout;
+  if (may_block && HwThreadTurns::Holds(waiting_thread)) {
+    result =
+        xe::threading::Wait(wait_handle, false, std::chrono::milliseconds(0));
+  }
+  const bool done = result != xe::threading::WaitResult::kTimeout;
+  HwThreadTurns::WaitScope turn(waiting_thread, may_block && !done);
+
   const bool prof = cvars::guest_wait_profile;
   const auto wait_start = prof ? std::chrono::steady_clock::now()
                                : std::chrono::steady_clock::time_point{};
-  auto result =
-      xe::threading::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  if (!done) {
+    result =
+        xe::threading::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  }
   if (prof) {
     const uint64_t waited_ns =
         uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -331,9 +347,28 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object,
   const auto wait_start = prof ? std::chrono::steady_clock::now()
                                : std::chrono::steady_clock::time_point{};
   wait_object->SyncGuestStateBeforeWait();
-  auto result = xe::threading::SignalAndWait(
-      signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
-      alertable ? true : false, timeout_ms);
+  // A thread with its turn on its hardware thread (HwThreadTurns) signals and
+  // keeps it if the wait does not block, then waits as Wait() does.
+  XThread* waiting_thread = XThread::GetCurrentThread();
+  const bool may_block = timeout_ms.count() != 0;
+  bool signaled = false;
+  xe::threading::WaitResult result = xe::threading::WaitResult::kTimeout;
+  if (may_block && HwThreadTurns::Holds(waiting_thread)) {
+    result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
+                                          wait_object->GetWaitHandle(), false,
+                                          std::chrono::milliseconds(0));
+    signaled = true;
+  }
+  const bool done = result != xe::threading::WaitResult::kTimeout;
+  HwThreadTurns::WaitScope turn(waiting_thread, may_block && !done);
+  if (!done && signaled) {
+    result = xe::threading::Wait(wait_object->GetWaitHandle(),
+                                 alertable ? true : false, timeout_ms);
+  } else if (!done) {
+    result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
+                                          wait_object->GetWaitHandle(),
+                                          alertable ? true : false, timeout_ms);
+  }
   if (prof) {
     const uint64_t waited_ns =
         uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -385,12 +420,26 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
 
   X_STATUS status;
   uint32_t boost_increment = 0;
+  // A thread with its turn on its hardware thread (HwThreadTurns) keeps it
+  // when the wait does not block, as in Wait().
+  XThread* waiting_thread = XThread::GetCurrentThread();
+  const bool may_block = timeout_ms.count() != 0;
+  std::pair<xe::threading::WaitResult, size_t> result(
+      xe::threading::WaitResult::kTimeout, 0);
+  if (may_block && HwThreadTurns::Holds(waiting_thread)) {
+    result = xe::threading::WaitMultiple(wait_handles, count, !wait_type, false,
+                                         std::chrono::milliseconds(0));
+  }
+  const bool done = result.first != xe::threading::WaitResult::kTimeout;
+  HwThreadTurns::WaitScope turn(waiting_thread, may_block && !done);
   const bool prof = cvars::guest_wait_profile;
   const auto wait_start = prof ? std::chrono::steady_clock::now()
                                : std::chrono::steady_clock::time_point{};
-  if (wait_type) {
-    auto result = xe::threading::WaitAny(wait_handles, count,
+  if (!done) {
+    result = xe::threading::WaitMultiple(wait_handles, count, !wait_type,
                                          alertable ? true : false, timeout_ms);
+  }
+  if (wait_type) {
     switch (result.first) {
       case xe::threading::WaitResult::kSuccess:
         objects[result.second]->WaitCallback();
@@ -413,8 +462,6 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
         break;
     }
   } else {
-    auto result = xe::threading::WaitMultiple(
-        wait_handles, count, true, alertable ? true : false, timeout_ms);
     switch (result.first) {
       case xe::threading::WaitResult::kSuccess:
         for (uint32_t i = 0; i < count; i++) {

@@ -24,6 +24,7 @@
 #include "xenia/cpu/ppc/ppc_opcode_info.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/thread_state.h"
+#include "xenia/kernel/hw_thread_turns.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
 #include "xenia/kernel/xsemaphore.h"
@@ -1032,6 +1033,7 @@ dword_result_t KeSetAffinityThread_entry(lpvoid_t thread_ptr, dword_t affinity,
     *previous_affinity_ptr = uint32_t(1) << thread->active_cpu();
   }
   thread->SetAffinity(affinity);
+  HwThreadTurns::Update(thread.get());
   return X_STATUS_SUCCESS;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetAffinityThread, kThreading, kImplemented);
@@ -1072,6 +1074,7 @@ dword_result_t KeSetBasePriorityThread_entry(lpvoid_t thread_ptr,
       prev_priority = thread->QueryPriority();
       thread->SetPriority(increment);
     }
+    HwThreadTurns::Update(thread.get());
   }
 
   return prev_priority;
@@ -1165,6 +1168,7 @@ DECLARE_XBOXKRNL_EXPORT3(KeDelayExecutionThread, kThreading, kImplemented,
                          kBlocking, kHighFrequency);
 
 dword_result_t NtYieldExecution_entry() {
+  HwThreadTurns::Yield(XThread::GetCurrentThread());
   xe::threading::MaybeYield();
   return 0;
 }
@@ -2942,6 +2946,7 @@ dword_result_t KeSetPriorityThread_entry(pointer_t<X_KTHREAD> thread_ptr,
   }
 
   xeKeKfReleaseSpinLock(context, &prcb->spin_lock, old_irql);
+  HwThreadTurns::Update(thread_ref.get());
   return old_priority;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetPriorityThread, kThreading, kImplemented);

@@ -553,6 +553,16 @@ class XThread : public XObject, public cpu::Thread {
 
   xe::threading::Thread* thread() { return thread_.get(); }
 
+  // HwThreadTurns' record of the turn this thread has on its hardware thread,
+  // guarded by its mutex; hw_thread is also read without it to pass over the
+  // threads that have none.
+  struct HwTurn {
+    std::atomic<int8_t> hw_thread{-1};
+    uint8_t priority = 0;
+    bool logged = false;
+  };
+  HwTurn& hw_turn() { return hw_turn_; }
+
   virtual bool Save(ByteStream* stream) override;
   static object_ref<XThread> Restore(KernelState* kernel_state,
                                      ByteStream* stream);
@@ -620,6 +630,8 @@ class XThread : public XObject, public cpu::Thread {
   // the console reports back as 16 or -16 whatever the base came to.
   int32_t base_saturation_ = 0;
   uint64_t quantum_start_ms_ = 0;  // host uptime (ms) when quantum last reset
+
+  HwTurn hw_turn_;
 
   // Guest wait profiling (see the public Note*/guest_wait_stats accessors).
   GuestWaitStats guest_wait_stats_;

@@ -31,6 +31,7 @@
 #include "xenia/base/threading.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/emulator.h"
+#include "xenia/kernel/hw_thread_turns.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/util/guest_suspend.h"
@@ -227,6 +228,9 @@ XThread::XThread(KernelState* kernel_state, uint32_t stack_size,
 }
 
 XThread::~XThread() {
+  // A thread that ends without exiting leaves no turn behind.
+  HwThreadTurns::End(this);
+
   // Unregister first to prevent lookups while deleting.
   kernel_state_->UnregisterThread(this);
 
@@ -749,6 +753,8 @@ X_STATUS XThread::Exit(int exit_code) {
   xboxkrnl::xeKeKfReleaseSpinLock(cpu_context, &kprocess->thread_list_spinlock,
                                   old_irql);
 
+  HwThreadTurns::End(this);
+
   kernel_state()->OnThreadExit(this);
 
   // Notify processor of our exit.
@@ -786,6 +792,8 @@ X_STATUS XThread::Terminate(int exit_code) {
 #endif
 #endif
 
+  HwThreadTurns::End(this);
+
   // Set exit code.
   X_KTHREAD* thread = guest_object<X_KTHREAD>();
   thread->header.signal_state = 1;
@@ -818,6 +826,10 @@ void XThread::Execute() {
               thread_id_, handle(), thread_name_snapshot(), thread_->system_id());
   // Let the kernel know we are starting.
   kernel_state()->OnThreadExecute(this);
+
+  // Guest code runs from here, in this thread's turn on its hardware thread
+  // if it takes turns.
+  HwThreadTurns::Begin(this);
 
   // Dispatch any APCs that were queued before the thread was created first.
   DeliverAPCs();
@@ -1319,6 +1331,8 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
       previous =
           util::GuestSuspendHost(&guest_thread->suspend_count, thread_.get());
     }
+    // A suspended thread does not run: its turn on its hardware thread goes.
+    HwThreadTurns::End(this);
     if (out_suspend_count) {
       *out_suspend_count = previous;
     }
@@ -1354,6 +1368,14 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
     return X_STATUS_SUCCESS;
   }
 
+  // A suspended thread does not run: its turn on its hardware thread goes to
+  // the next thread before the suspend, which can stop the thread anywhere
+  // here. A thread suspending itself takes it again when it is resumed.
+  const bool self = XThread::IsInThread(this);
+  if (!self) {
+    HwThreadTurns::End(this);
+  }
+  HwThreadTurns::WaitScope turn(this, self);
   if (thread_->Suspend(&unused_host_suspend_count)) {
     return X_STATUS_SUCCESS;
   } else {
@@ -1363,6 +1385,7 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
 
 #if !XE_PLATFORM_WIN32
 uint32_t XThread::SelfSuspend() {
+  HwThreadTurns::WaitScope turn(this, true);
   auto guest_thread = guest_object<X_KTHREAD>();
   // Not parked by a suspend signal while holding suspend_mutex_ (Resume
   // needs it).
@@ -1409,6 +1432,12 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
   }
 
   timeout_ms = Clock::ScaleGuestDurationMillis(timeout_ms);
+  // A sleep lets the threads taking turns with this one on its hardware
+  // thread run; Sleep(0) runs one that is waiting first, as on the console.
+  if (!timeout_ms) {
+    HwThreadTurns::Yield(this);
+  }
+  HwThreadTurns::WaitScope turn(this, timeout_ms != 0);
   if (alertable) {
     const bool prof = cvars::guest_wait_profile;
     const auto sleep_start = prof ? std::chrono::steady_clock::now()
