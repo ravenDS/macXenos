@@ -1334,6 +1334,10 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
       previous =
           util::GuestSuspendHost(&guest_thread->suspend_count, thread_.get());
     }
+    if (previous >= util::kMaxGuestSuspendCount) {
+      // Already suspended 127 times: nothing changed.
+      return X_STATUS_SUSPEND_COUNT_EXCEEDED;
+    }
     // A suspended thread does not run: its turn on its hardware thread goes.
     HwThreadTurns::End(this);
     if (out_suspend_count) {

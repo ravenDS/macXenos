@@ -960,7 +960,9 @@ dword_result_t NtSuspendThread_entry(dword_t handle,
     return X_STATUS_INVALID_HANDLE;
   }
 
-  if (suspend_count_ptr) {
+  // A suspend that failed, as one at a count of 127 does, leaves the count
+  // unwritten.
+  if (suspend_count_ptr && XSUCCEEDED(result)) {
     *suspend_count_ptr = suspend_count;
   }
 
@@ -977,6 +979,8 @@ dword_result_t KeSuspendThread_entry(pointer_t<X_KTHREAD> kthread,
   if (thread) {
     suspend_count_out = thread->suspend_count();
 
+    // At a count of 127 the console raises STATUS_SUSPEND_COUNT_EXCEEDED in
+    // the caller instead.
     uint32_t discarded_new_suspend_count = 0;
     thread->Suspend(&discarded_new_suspend_count);
   }

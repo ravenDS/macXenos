@@ -32,11 +32,16 @@ namespace util {
 // Call both with the owning thread's suspend lock held, never on the thread
 // being suspended (a self-suspend parks without the host thread). Return the
 // previous guest count.
+//
+// The console counts suspends up to 127: a suspend at 127 fails with
+// STATUS_SUSPEND_COUNT_EXCEEDED and leaves the count and the thread as they
+// are, so GuestSuspendHost does nothing then.
+inline constexpr uint8_t kMaxGuestSuspendCount = 0x7F;
+
 inline uint8_t GuestSuspendHost(uint8_t* guest_count,
                                 threading::Thread* host_thread) {
   const uint8_t previous = *guest_count;
-  if (previous == UINT8_MAX) {
-    // Saturated; the old code wrapped to 0 and left the thread running.
+  if (previous >= kMaxGuestSuspendCount) {
     return previous;
   }
   *guest_count = uint8_t(previous + 1);
