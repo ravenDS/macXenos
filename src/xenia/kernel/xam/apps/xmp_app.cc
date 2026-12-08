@@ -21,13 +21,29 @@ namespace kernel {
 namespace xam {
 namespace apps {
 
+namespace {
+// Lets a thread through at most once per |period|: a call that comes sooner
+// after the thread's previous one waits for the rest of the period, and one
+// that comes later does not wait. |next_call| is the call site's, per thread.
+void LimitCallsInLoop(std::chrono::steady_clock::time_point& next_call,
+                      std::chrono::milliseconds period) {
+  auto now = std::chrono::steady_clock::now();
+  if (now < next_call) {
+    xe::threading::Sleep(next_call - now);
+    now = std::chrono::steady_clock::now();
+  }
+  next_call = now + period;
+}
+}  // namespace
+
 XmpApp::XmpApp(KernelState* kernel_state) : App(kernel_state, 0xFA) {}
 
 X_HRESULT XmpApp::XMPGetStatus(uint32_t state_ptr) {
   if (!XThread::GetCurrentThread()->main_thread()) {
-    // Some stupid games will hammer this on a thread - induce a delay
-    // here to keep from starving real threads.
-    xe::threading::Sleep(std::chrono::milliseconds(1));
+    // Some games call this in a loop on a thread: a thread gets through at
+    // most once per 1 ms, and one asking once per frame does not wait.
+    static thread_local std::chrono::steady_clock::time_point next_call;
+    LimitCallsInLoop(next_call, std::chrono::milliseconds(1));
   }
 
   if (!state_ptr) {
@@ -425,17 +441,10 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 
       if (!XThread::GetCurrentThread()->main_thread()) {
         // Atrain spawns a thread 82437FD0 to call this in a tight loop forever.
-        // A thread gets through at most once per 10 ms: a call that comes
-        // sooner after the thread's previous one waits for the rest of the
-        // 10 ms, and one that comes later, such as an audio thread asking
-        // once per frame, does not wait.
+        // A thread gets through at most once per 10 ms, and one asking once
+        // per frame, such as an audio thread, does not wait.
         static thread_local std::chrono::steady_clock::time_point next_call;
-        auto now = std::chrono::steady_clock::now();
-        if (now < next_call) {
-          xe::threading::Sleep(next_call - now);
-          now = std::chrono::steady_clock::now();
-        }
-        next_call = now + std::chrono::milliseconds(10);
+        LimitCallsInLoop(next_call, std::chrono::milliseconds(10));
       }
 
       // Assert if game is not in control of playback.
