@@ -1,0 +1,93 @@
+# macXenos built-in game patch: Halo 3 (4D5307E6), default.xex. The World and
+# the France/Canada discs load the same code (one module hash).
+# Sound effects (footsteps, gunfire, the man cannon) pop: the first 256-sample
+# frame of a new sound plays at the volume its XAudio voice had before (1.0 for
+# a voice never used yet, else the previous sound's last volume) instead of
+# its own, for one frame, sometimes two.
+# The game starts a sound before it sets its volume:
+#   sound_render (82137470) queues each new source voice with
+#   XAudioSourceVoice_Start(SYNCHRONIZED) from the source manager's end_scene,
+#   calls XAudioSynchStart (8213787C), then wakes its AUDIO thread
+#   (SetEvent(events[5])). sound_idle (821A2C18) does the same (821A2E00), and
+#   sound_playback_controllers_synch_playback (8213F6C0, from sound_render and
+#   sound_pause) can start the queued voices too (8213F7F0).
+#   The AUDIO thread (821A8760) then calls SetVolume, SetVoiceOutputVolume
+#   and SetPitch for every playing source (update_source_hardware_output,
+#   82288E88) and signals events[6] (SetEvent at 821A8810).
+# XAudio applies the voice's last API volume when it starts the voice
+# (CSourceVoice::Start 8213EC88 -> OnVolumeChange 8213F110; the constructor
+# 826C9348 sets 1.0). The first CXMASourceEffect::Process pass (826CDF58)
+# after the start takes that volume as the voice's current volume, and the
+# voice is audible from its next pass, ramping from there to its target.
+# On the console the AUDIO thread (hardware thread 4, time critical) and
+# XAudio's processing thread (Supervisor 826C7228, also hardware thread 4,
+# KeSetBasePriorityThread 15, from ThreadUsage 0x30) cannot preempt each
+# other, so XAudio never processes a frame in the middle of the volume
+# updates. In macXenos they run on separate host cores at the same time and
+# the emulated AUDIO loop usually sets the volume after that first pass.
+# The patch starts the queued voices at the end of the AUDIO thread's update,
+# after their volumes are set: the three XAudioSynchStart calls become nops,
+# and the AUDIO thread's SetEvent(events[6]) (821A8810) goes through a stub in
+# the zero padding after .text (8270E560-8270E583):
+#   mflr r12 / stw r12,-8(r1) / stwu r1,-0x60(r1) / bl XAudioSynchStart
+#   (8213EFB0) / addi r1,r1,0x60 / lwz r12,-8(r1) / mtlr r12 /
+#   lwz r3,0x8A0(r26) / b SetEvent (8259F5C0)
+# sound_render and sound_idle wake the AUDIO thread right after their own
+# (now removed) call, so a new sound still starts in the same game frame, a
+# few milliseconds later; a voice queued by sound_pause starts on the next
+# AUDIO update.
+# Addresses: the retail symbol map of the summers-aaron/halo-3 decompilation
+# (metadata/judge-inputs/retail-names.tsv) and the retail default.xex
+# disassembly. This file is not named "4D5307E6 - Halo 3.patch.toml" so that
+# the community patch file of that name in the storage root's patches/ folder
+# does not replace it. A file with this name there replaces this one (set
+# is_enabled = false in it to turn the patch off).
+title_name = "Halo 3"
+title_id = "4D5307E6"
+hash = "19EB90F06A070ED6"
+
+[[patch]]
+    name = "Start new sounds after their volume is set (popping sound effects)"
+    desc = "The game starts new sounds before its audio thread sets their volume, so their first frame plays at the previous sound's volume. Start them at the end of that thread's update instead."
+    author = "macXenos"
+    is_enabled = true
+
+    [[patch.be32]]
+        address = 0x8213787C
+        value = 0x60000000
+    [[patch.be32]]
+        address = 0x8213F7F0
+        value = 0x60000000
+    [[patch.be32]]
+        address = 0x821A2E00
+        value = 0x60000000
+    [[patch.be32]]
+        address = 0x821A8810
+        value = 0x48565D51
+    [[patch.be32]]
+        address = 0x8270E560
+        value = 0x7D8802A6
+    [[patch.be32]]
+        address = 0x8270E564
+        value = 0x9181FFF8
+    [[patch.be32]]
+        address = 0x8270E568
+        value = 0x9421FFA0
+    [[patch.be32]]
+        address = 0x8270E56C
+        value = 0x4BA30A45
+    [[patch.be32]]
+        address = 0x8270E570
+        value = 0x38210060
+    [[patch.be32]]
+        address = 0x8270E574
+        value = 0x8181FFF8
+    [[patch.be32]]
+        address = 0x8270E578
+        value = 0x7D8803A6
+    [[patch.be32]]
+        address = 0x8270E57C
+        value = 0x807A08A0
+    [[patch.be32]]
+        address = 0x8270E580
+        value = 0x4BE91040
