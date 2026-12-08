@@ -1013,7 +1013,8 @@ DECLARE_XBOXKRNL_EXPORT2(KeSetCurrentStackPointers, kThreading, kImplemented,
                          kHighFrequency);
 
 dword_result_t KeSetAffinityThread_entry(lpvoid_t thread_ptr, dword_t affinity,
-                                         lpdword_t previous_affinity_ptr) {
+                                         lpdword_t previous_affinity_ptr,
+                                         const ppc_context_t& context) {
   // The Xbox 360, according to disassembly of KeSetAffinityThread, unlike
   // Windows NT, stores the previous affinity via the pointer provided as an
   // argument, not in the return value - the return value is used for the
@@ -1033,7 +1034,7 @@ dword_result_t KeSetAffinityThread_entry(lpvoid_t thread_ptr, dword_t affinity,
     *previous_affinity_ptr = uint32_t(1) << thread->active_cpu();
   }
   thread->SetAffinity(affinity);
-  HwThreadTurns::Update(thread.get());
+  HwThreadTurns::Update(thread.get(), context);
   return X_STATUS_SUCCESS;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetAffinityThread, kThreading, kImplemented);
@@ -1063,7 +1064,8 @@ dword_result_t KeQueryBasePriorityThread_entry(lpvoid_t thread_ptr) {
 DECLARE_XBOXKRNL_EXPORT1(KeQueryBasePriorityThread, kThreading, kImplemented);
 
 dword_result_t KeSetBasePriorityThread_entry(lpvoid_t thread_ptr,
-                                             dword_t increment) {
+                                             dword_t increment,
+                                             const ppc_context_t& context) {
   int32_t prev_priority = 0;
   auto thread = XObject::GetNativeObject<XThread>(kernel_state(), thread_ptr);
 
@@ -1074,7 +1076,7 @@ dword_result_t KeSetBasePriorityThread_entry(lpvoid_t thread_ptr,
       prev_priority = thread->QueryPriority();
       thread->SetPriority(increment);
     }
-    HwThreadTurns::Update(thread.get());
+    HwThreadTurns::Update(thread.get(), context);
   }
 
   return prev_priority;
@@ -2946,7 +2948,7 @@ dword_result_t KeSetPriorityThread_entry(pointer_t<X_KTHREAD> thread_ptr,
   }
 
   xeKeKfReleaseSpinLock(context, &prcb->spin_lock, old_irql);
-  HwThreadTurns::Update(thread_ref.get());
+  HwThreadTurns::Update(thread_ref.get(), context);
   return old_priority;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetPriorityThread, kThreading, kImplemented);

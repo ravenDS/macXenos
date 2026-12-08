@@ -561,6 +561,7 @@ struct ExportRegistrerHelper {
         new cpu::Export(ORDINAL, xe::cpu::Export::Type::kFunction, name, TAGS);
     struct X {
       static void Trampoline(PPCContext* ppc_context) {
+        HwThreadTurns::KernelCall kernel_call;
         Param::Init init = {
             ppc_context,
             0,
@@ -589,11 +590,12 @@ struct ExportRegistrerHelper {
           }
         }
         // Back to guest code: the turns may have changed under the thread.
-        HwThreadTurns::Checkpoint(ppc_context);
+        kernel_call.Return(ppc_context);
       }
     };
     struct Y {
       static void Trampoline(PPCContext* ppc_context) {
+        HwThreadTurns::KernelCall kernel_call;
         Param::Init init = {
             ppc_context,
             0,
@@ -608,7 +610,7 @@ struct ExportRegistrerHelper {
                                std::make_index_sequence<sizeof...(Ps)>());
           result.Store(ppc_context);
         }
-        HwThreadTurns::Checkpoint(ppc_context);
+        kernel_call.Return(ppc_context);
       }
     };
     export_entry->function_data.trampoline = &X::Trampoline;

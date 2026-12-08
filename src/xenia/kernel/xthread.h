@@ -555,19 +555,25 @@ class XThread : public XObject, public cpu::Thread {
 
   // HwThreadTurns' record of the turn this thread has on its hardware thread,
   // guarded by its mutex; hw_thread is also read without it to pass over the
-  // threads that have none, and attention by the thread's kernel calls.
+  // threads that have none, attention by the thread's kernel calls, and the
+  // kernel call counts by the threads waiting for its hardware thread.
   struct HwTurn {
-    // The turn's hardware thread, or -1 without one.
+    // The hardware thread it runs on in its turn, or -1 without one.
     std::atomic<int8_t> hw_thread{-1};
     uint8_t priority = 0;
     // The line the thread waits in for a turn, or -1.
     int8_t queued_hw_thread = -1;
     uint8_t queued_priority = 0;
+    // Preempted by a higher priority: back in line first of its priority.
+    bool preempted = false;
     // Its turn changed while it ran: it takes the turn it should have at its
     // next kernel call.
     std::atomic<uint8_t> attention{0};
     // Inside waits that gave the turn up (written by the thread only).
     uint8_t wait_depth = 0;
+    // Kernel calls it is inside (low 32 bits) and a count of its kernel call
+    // entries and returns (high 32 bits), written by the thread only.
+    std::atomic<uint64_t> kernel_calls{0};
     bool logged = false;
   };
   HwTurn& hw_turn() { return hw_turn_; }
