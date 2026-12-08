@@ -1278,6 +1278,24 @@ dword_result_t KeSetEvent_entry(pointer_t<X_KEVENT> event_ptr,
 }
 DECLARE_XBOXKRNL_EXPORT2(KeSetEvent, kThreading, kImplemented, kHighFrequency);
 
+void KeSetEventBoostPriority_entry(pointer_t<X_KEVENT> event_ptr,
+                                   lpdword_t thread_ptr) {
+  // On a synchronization event, the console signals the event when nothing
+  // waits on it, and otherwise gives the first waiter a whole quantum and
+  // wakes it with a priority increment of 1, returning it in |thread_ptr|.
+  // Here it is KeSetEvent with an increment of 1: the waiter's quantum is
+  // not refilled, and as the host event does not say which thread it woke,
+  // |thread_ptr| is left as it is, as when nothing waits.
+  if (thread_ptr) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true, std::memory_order_relaxed)) {
+      XELOGW("KeSetEventBoostPriority: the woken thread is not returned");
+    }
+  }
+  xeKeSetEvent(event_ptr, 1, 0);
+}
+DECLARE_XBOXKRNL_EXPORT1(KeSetEventBoostPriority, kThreading, kImplemented);
+
 dword_result_t KePulseEvent_entry(pointer_t<X_KEVENT> event_ptr,
                                   dword_t increment, dword_t wait) {
   auto ev = XObject::GetNativeObject<XEvent>(kernel_state(), event_ptr);
