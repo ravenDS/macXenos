@@ -52,8 +52,11 @@ namespace {
 
 constexpr uint32_t kHwThreadCount = 6;
 constexpr uint32_t kPriorityCount = 32;
-// A title thread's quantum: 60, less 3 at each 1 ms clock tick.
+// A title thread's quantum: 60, less 3 at each 1 ms clock tick it runs.
 constexpr std::chrono::milliseconds kQuantum(20);
+// What waking from a wait costs a thread below priority 18 whose base priority
+// is under its cap: 10 of the 60 (KiUnwaitThread).
+constexpr std::chrono::microseconds kWakeQuantumCost(20000 / 6);
 // From this priority the console gives a thread no quantum when its process
 // has the quantum flag (+0x1B) set, which every process here has.
 constexpr uint32_t kNoQuantumPriority = 18;
@@ -82,6 +85,10 @@ struct Waiter {
   uint32_t priority;
   bool granted = false;
   bool evicted = false;
+  // Since when it has been first in line with a priority that can take the
+  // hardware thread at the end of the owner's quantum.
+  std::chrono::steady_clock::time_point eligible_since =
+      std::chrono::steady_clock::time_point::max();
 };
 
 // --hw_thread_turns_log, since the last summary.
@@ -97,12 +104,23 @@ struct PriorityStats {
   uint64_t held_up = 0;
 };
 
+// --hw_thread_turns_log: a kernel call a thread was passed in while held up.
+struct HeldUpCall {
+  const char* name = nullptr;
+  uint32_t thread_handle = 0;
+  uint64_t count = 0;
+  SteadyClock::duration longest{};
+};
+constexpr size_t kHeldUpCallsLogged = 4;
+
 struct HwThread {
   // A live XThread: a thread gives its hardware thread up before its XThread
   // goes.
   XThread* owner = nullptr;
   uint32_t owner_priority = 0;
   SteadyClock::time_point owner_since;
+  // When the owner's quantum ends if it keeps running.
+  SteadyClock::time_point quantum_end;
   // The ready threads waiting for it, one list per priority in the order they
   // became ready (one that was preempted first), as the console's ready
   // lists. All empty while owner is null: a hardware thread given up goes
@@ -114,6 +132,7 @@ struct HwThread {
   uint32_t watched_progress = 0;
   SteadyClock::time_point watched_since;
   PriorityStats stats[kPriorityCount];
+  HeldUpCall held_up_calls[kHeldUpCallsLogged];
 };
 
 struct State {
@@ -212,11 +231,32 @@ void Dequeue(HwThread& hw, Waiter* waiter) {
   }
 }
 
-// The owner's turn is over: counts how long it ran.
+SteadyClock::duration QuantumLeft(const XThread::HwTurn& record) {
+  return record.quantum_left_us < 0
+             ? SteadyClock::duration(kQuantum)
+             : SteadyClock::duration(
+                   std::chrono::microseconds(record.quantum_left_us));
+}
+
+void SetQuantumLeft(XThread::HwTurn& record, SteadyClock::duration left) {
+  record.quantum_left_us =
+      left >= kQuantum
+          ? -1
+          : int32_t(std::max<int64_t>(
+                1, std::chrono::duration_cast<std::chrono::microseconds>(left)
+                       .count()));
+}
+
+// The owner's turn is over: keeps what is left of its quantum (whole again at
+// each end of one it ran through) and counts how long it ran.
 void EndTurnLocked(HwThread& hw, SteadyClock::time_point now) {
   if (!hw.owner) {
     return;
   }
+  SetQuantumLeft(hw.owner->hw_turn(),
+                 now < hw.quantum_end
+                     ? hw.quantum_end - now
+                     : kQuantum - (now - hw.quantum_end) % kQuantum);
   PriorityStats& stats = hw.stats[hw.owner_priority];
   const SteadyClock::duration ran = now - hw.owner_since;
   stats.turn_total += ran;
@@ -227,12 +267,13 @@ void EndTurnLocked(HwThread& hw, SteadyClock::time_point now) {
 
 void SetOwnerLocked(HwThread& hw, uint32_t hw_thread, XThread* thread,
                     uint32_t priority, SteadyClock::time_point now) {
+  XThread::HwTurn& record = thread->hw_turn();
   hw.owner = thread;
   hw.owner_priority = priority;
   hw.owner_since = now;
+  hw.quantum_end = now + QuantumLeft(record);
   hw.watched = nullptr;
   ++hw.stats[priority].turns;
-  XThread::HwTurn& record = thread->hw_turn();
   record.queued_hw_thread = -1;
   record.priority = uint8_t(priority);
   record.hw_thread.store(int8_t(hw_thread), std::memory_order_relaxed);
@@ -318,6 +359,31 @@ void EvictLocked(State& state, XThread* thread) {
   state.changed[hw_thread].notify_all();
 }
 
+// --hw_thread_turns_log: the kernel call the owner is passed in while held up.
+void LogHeldUpLocked(HwThread& hw, SteadyClock::time_point now) {
+  if (!cvars::hw_thread_turns_log) {
+    return;
+  }
+  const char* name =
+      hw.owner->hw_turn().kernel_call.load(std::memory_order_acquire);
+  HeldUpCall* entry = &hw.held_up_calls[kHeldUpCallsLogged - 1];
+  for (HeldUpCall& call : hw.held_up_calls) {
+    if (!call.count || call.name == name) {
+      entry = &call;
+      break;
+    }
+  }
+  if (entry->count && entry->name != name) {
+    // Out of entries: the last one counts the rest.
+    entry->name = nullptr;
+  } else {
+    entry->name = name;
+  }
+  entry->thread_handle = hw.owner->handle();
+  ++entry->count;
+  entry->longest = std::max(entry->longest, now - hw.watched_since);
+}
+
 enum class Took {
   // It does not take turns, or runs in its turn already.
   kNothing,
@@ -390,19 +456,33 @@ Took TakeLocked(State& state, std::unique_lock<std::mutex>& lock,
       break;
     }
     SteadyClock::time_point deadline = SteadyClock::time_point::max();
-    if (NextInLine(hw) == &waiter) {
+    const bool first = NextInLine(hw) == &waiter;
+    // The end of the owner's quantum: the console runs the next ready thread
+    // of the owner's priority or higher there, below priority 18. An end
+    // passed before this thread was ready gave the owner a whole quantum.
+    const bool eligible = first && hw.owner_priority < kNoQuantumPriority &&
+                          waiter.priority >= hw.owner_priority;
+    if (!eligible) {
+      waiter.eligible_since = SteadyClock::time_point::max();
+    }
+    if (first) {
       const SteadyClock::time_point now = SteadyClock::now();
-      // The end of the owner's quantum: the console runs the next ready
-      // thread of the owner's priority or higher, below priority 18.
-      if (hw.owner_priority < kNoQuantumPriority &&
-          waiter.priority >= hw.owner_priority) {
-        const SteadyClock::time_point quantum_end = hw.owner_since + kQuantum;
-        if (now >= quantum_end) {
+      if (eligible) {
+        if (waiter.eligible_since == SteadyClock::time_point::max()) {
+          waiter.eligible_since = now;
+        }
+        while (hw.quantum_end < waiter.eligible_since) {
+          hw.quantum_end += kQuantum;
+        }
+        if (now >= hw.quantum_end) {
           ++hw.stats[hw.owner_priority].round_robins;
+          XThread* passed = hw.owner;
           PassLocked(state, hw_thread, &waiter, false, thread, waiter.priority);
+          // Whole again at the end of its quantum (KiQuantumEnd).
+          SetQuantumLeft(passed->hw_turn(), kQuantum);
           break;
         }
-        deadline = quantum_end;
+        deadline = hw.quantum_end;
       }
       // The owner held up in a kernel call, which has not returned or made
       // another call since the first in line last looked: any priority runs.
@@ -413,6 +493,7 @@ Took TakeLocked(State& state, std::unique_lock<std::mutex>& lock,
       if (depth && hw.watched == hw.owner && hw.watched_progress == progress) {
         if (now - hw.watched_since >= kHeldUp) {
           ++hw.stats[hw.owner_priority].held_up;
+          LogHeldUpLocked(hw, now);
           PassLocked(state, hw_thread, &waiter, false, thread, waiter.priority);
           break;
         }
@@ -480,6 +561,7 @@ void RetargetLocked(State& state, XThread* thread) {
     HwThread& hw = state.hw_threads[queued_hw_thread];
     Dequeue(hw, waiter);
     waiter->priority = priority;
+    waiter->eligible_since = SteadyClock::time_point::max();
     record.queued_priority = uint8_t(priority);
     Enqueue(hw, waiter, false);
     if (hw.owner && priority > hw.owner_priority) {
@@ -544,6 +626,28 @@ class Log {
         stats = PriorityStats();
       }
     }
+    for (uint32_t hw_thread = 0; hw_thread < kHwThreadCount; ++hw_thread) {
+      HwThread& hw = state.hw_threads[hw_thread];
+      std::string calls;
+      for (HeldUpCall& call : hw.held_up_calls) {
+        if (!call.count) {
+          continue;
+        }
+        calls += fmt::format(
+            "{}{} x {} (thread {:08X}, seen inside for up "
+            "to {:.3f} ms)",
+            calls.empty() ? "" : ", ", call.count,
+            call.name ? call.name : "others", call.thread_handle,
+            Milliseconds(call.longest).count());
+        call = HeldUpCall();
+      }
+      if (!calls.empty()) {
+        stats_.push_back(fmt::format(
+            "HwThreadTurns: in {:.1f} s, hardware thread {}: passed while "
+            "held up in {}",
+            seconds, hw_thread, calls));
+      }
+    }
     const uint64_t kernel_calls = state.kernel_calls.exchange(0);
     stats_.push_back(fmt::format(
         "HwThreadTurns: in {:.1f} s, about {} kernel calls ({:.0f}/s); at "
@@ -587,7 +691,38 @@ void AfterEviction() {
 #endif
 }
 
-Took BeginTurn(XThread* thread) {
+// Waking from a wait (KiUnwaitThread): a whole quantum from priority 18; below,
+// a sixth less unless the thread's base priority is at its cap, whole again
+// once used up.
+void WakeQuantumLocked(XThread* thread, uint32_t priority) {
+  XThread::HwTurn& record = thread->hw_turn();
+  if (priority >= kNoQuantumPriority) {
+    SetQuantumLeft(record, kQuantum);
+    return;
+  }
+  const X_KTHREAD* kthread = thread->guest_object<X_KTHREAD>();
+  if (kthread->base_priority >= kthread->max_dynamic_priority) {
+    return;
+  }
+  const SteadyClock::duration left = QuantumLeft(record) - kWakeQuantumCost;
+  SetQuantumLeft(record, left > SteadyClock::duration::zero()
+                             ? left
+                             : SteadyClock::duration(kQuantum));
+}
+
+// The thread's priority was set (KeSetPriorityThread, KeSetBasePriorityThread):
+// a whole quantum.
+void WholeQuantumLocked(State& state, XThread* thread) {
+  XThread::HwTurn& record = thread->hw_turn();
+  SetQuantumLeft(record, kQuantum);
+  const int8_t hw_thread = record.hw_thread.load(std::memory_order_relaxed);
+  if (hw_thread >= 0 && state.hw_threads[hw_thread].owner == thread) {
+    state.hw_threads[hw_thread].quantum_end = SteadyClock::now() + kQuantum;
+  }
+}
+
+// woke: after a wait that blocked.
+Took BeginTurn(XThread* thread, bool woke) {
   if (!thread) {
     return Took::kNothing;
   }
@@ -605,6 +740,9 @@ Took BeginTurn(XThread* thread) {
   {
     LockGuardScope guard;
     std::unique_lock<std::mutex> lock(state.mutex);
+    if (woke) {
+      WakeQuantumLocked(thread, priority);
+    }
     took = TakeLocked(state, lock, thread, hw_thread, priority, false);
     if (took != Took::kEvicted) {
       log.FirstTurnLocked(thread, hw_thread, priority);
@@ -647,7 +785,7 @@ void Checkpoint(XThread* thread, cpu::ppc::PPCContext* context) {
     }
     return;
   }
-  const Took took = BeginTurn(thread);
+  const Took took = BeginTurn(thread, false);
   if (cvars::hw_thread_turns_log &&
       (took == Took::kAtOnce || took == Took::kWaited)) {
     State& state = GetState();
@@ -669,7 +807,7 @@ void CountKernelCall(XThread* thread, int64_t depth_change) {
 
 }  // namespace
 
-void HwThreadTurns::Begin(XThread* thread) { BeginTurn(thread); }
+void HwThreadTurns::Begin(XThread* thread) { BeginTurn(thread, false); }
 
 void HwThreadTurns::End(XThread* thread) {
   if (!thread) {
@@ -722,8 +860,10 @@ void HwThreadTurns::Yield(XThread* thread) {
       return;
     }
     // The first in line of the highest priority runs, and this thread waits
-    // in line behind its priority without preempting it.
+    // in line behind its priority without preempting it, with a whole quantum
+    // (NtYieldExecution).
     ReleaseLocked(state, thread);
+    SetQuantumLeft(record, kQuantum);
     record.attention.exchange(0, std::memory_order_acquire);
     uint32_t hw_thread = 0;
     uint32_t priority = 0;
@@ -752,9 +892,16 @@ bool HwThreadTurns::Holds(XThread* thread) {
   return hw_thread >= 0 && state.hw_threads[hw_thread].owner == thread;
 }
 
-void HwThreadTurns::Update(XThread* thread, cpu::ppc::PPCContext* context) {
+void HwThreadTurns::Update(XThread* thread, cpu::ppc::PPCContext* context,
+                           bool priority_set) {
   if (!thread || cvars::hw_thread_turns_priority <= 0) {
     return;
+  }
+  State& state = GetState();
+  if (priority_set) {
+    LockGuardScope guard;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    WholeQuantumLocked(state, thread);
   }
   if (XThread::IsInThread(thread)) {
     if (AtRaisedIrql(context)) {
@@ -765,7 +912,6 @@ void HwThreadTurns::Update(XThread* thread, cpu::ppc::PPCContext* context) {
     Begin(thread);
     return;
   }
-  State& state = GetState();
   LockGuardScope guard;
   std::lock_guard<std::mutex> lock(state.mutex);
   RetargetLocked(state, thread);
@@ -781,14 +927,20 @@ void HwThreadTurns::PriorityChanged(XThread* thread, int32_t old_priority,
   thread->hw_turn().attention.store(1, std::memory_order_release);
 }
 
-HwThreadTurns::KernelCall::KernelCall() : thread_(XThread::GetCurrentThread()) {
+HwThreadTurns::KernelCall::KernelCall(const char* name)
+    : thread_(XThread::GetCurrentThread()), outer_name_(nullptr) {
   if (thread_) {
+    std::atomic<const char*>& call = thread_->hw_turn().kernel_call;
+    outer_name_ = call.load(std::memory_order_relaxed);
+    call.store(name, std::memory_order_relaxed);
     CountKernelCall(thread_, 1);
   }
 }
 
 HwThreadTurns::KernelCall::~KernelCall() {
   if (thread_) {
+    thread_->hw_turn().kernel_call.store(outer_name_,
+                                         std::memory_order_relaxed);
     CountKernelCall(thread_, -1);
   }
 }
@@ -799,6 +951,7 @@ void HwThreadTurns::KernelCall::Return(cpu::ppc::PPCContext* context) {
     return;
   }
   thread_ = nullptr;
+  thread->hw_turn().kernel_call.store(outer_name_, std::memory_order_relaxed);
   CountKernelCall(thread, -1);
   Checkpoint(thread, context);
 }
@@ -818,7 +971,7 @@ HwThreadTurns::WaitScope::~WaitScope() {
   }
   --thread_->hw_turn().wait_depth;
   if (std::uncaught_exceptions() <= uncaught_exceptions_) {
-    Begin(thread_);
+    BeginTurn(thread_, true);
   }
 }
 

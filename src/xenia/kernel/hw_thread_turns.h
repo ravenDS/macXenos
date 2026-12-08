@@ -28,9 +28,13 @@ class XThread;
 // ready only interrupts the running one if its priority is strictly higher,
 // and the interrupted thread goes back in line first of its priority. Threads
 // of the same priority take turns: the running one keeps the hardware thread
-// until it blocks, yields or has used up its quantum (20 ms for a title; the
-// console does not time-slice from priority 18), and the next one is the
-// first that became ready. Guest threads run on host threads in parallel here,
+// until it blocks, yields or has used up its quantum, and the next one is the
+// first that became ready. A thread's quantum (20 ms for a title; none from
+// priority 18) is used up only while it runs and lasts across its turns: an
+// interrupted thread goes on with what is left, waking from a wait costs a
+// sixth of it below priority 18 unless the thread's base priority is at its
+// cap, and it is whole again at its end, after a yield and when the priority
+// is set. Guest threads run on host threads in parallel here,
 // so two threads that never run at the same time on the console could. This
 // runs the guest threads at or above --hw_thread_turns_priority the console's
 // way on each hardware thread. Lower priorities and host threads are left
@@ -74,26 +78,29 @@ class HwThreadTurns {
   static void Yield(XThread* thread);
   // Whether the thread runs in its turn.
   static bool Holds(XThread* thread);
-  // The thread's priority or hardware thread was changed, from a guest
-  // context. The current thread takes the turn it should have now, or at its
-  // next kernel call at raised IRQL. Another thread keeps running if its
-  // priority went up, gives way if it went down below a thread in line, moves
-  // in line if it waits in one (and preempts the running thread if it now
-  // has a higher priority), and otherwise takes the turn it should have at
-  // its next kernel call.
-  static void Update(XThread* thread, cpu::ppc::PPCContext* context);
+  // The thread's priority (priority_set) or hardware thread was changed, from
+  // a guest context. Setting a priority gives the thread a whole quantum, as
+  // on the console. The current thread takes the turn it should have now, or
+  // at its next kernel call at raised IRQL. Another thread keeps running if
+  // its priority went up, gives way if it went down below a thread in line,
+  // moves in line if it waits in one (and preempts the running thread if it
+  // now has a higher priority), and otherwise takes the turn it should have
+  // at its next kernel call.
+  static void Update(XThread* thread, cpu::ppc::PPCContext* context,
+                     bool priority_set);
   // The thread's priority changed without the turns being updated (the
   // quantum decay, from the clock): it takes the turn it should have at its
   // next kernel call. Lock free.
   static void PriorityChanged(XThread* thread, int32_t old_priority,
                               int32_t new_priority);
 
-  // A kernel call (the export trampoline). Counts it, so a thread held up in
-  // one can be passed, and when it returns to guest code (Return), has the
-  // current thread take the turn it should have if it changed while it ran.
+  // A kernel call (the export trampoline, with the export's name). Counts
+  // it, so a thread held up in one can be passed (and the log can say in
+  // which), and when it returns to guest code (Return), has the current
+  // thread take the turn it should have if it changed while it ran.
   class KernelCall {
    public:
-    KernelCall();
+    explicit KernelCall(const char* name);
     // Left without Return: an exception unwinding the stack.
     ~KernelCall();
     void Return(cpu::ppc::PPCContext* context);
@@ -102,6 +109,7 @@ class HwThreadTurns {
 
    private:
     XThread* thread_;
+    const char* outer_name_;
   };
 
   // Gives the turn up for a wait that can block and takes it again when the

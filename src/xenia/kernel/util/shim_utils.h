@@ -561,7 +561,7 @@ struct ExportRegistrerHelper {
         new cpu::Export(ORDINAL, xe::cpu::Export::Type::kFunction, name, TAGS);
     struct X {
       static void Trampoline(PPCContext* ppc_context) {
-        HwThreadTurns::KernelCall kernel_call;
+        HwThreadTurns::KernelCall kernel_call(export_entry->name);
         Param::Init init = {
             ppc_context,
             0,
@@ -595,7 +595,7 @@ struct ExportRegistrerHelper {
     };
     struct Y {
       static void Trampoline(PPCContext* ppc_context) {
-        HwThreadTurns::KernelCall kernel_call;
+        HwThreadTurns::KernelCall kernel_call(export_entry->name);
         Param::Init init = {
             ppc_context,
             0,

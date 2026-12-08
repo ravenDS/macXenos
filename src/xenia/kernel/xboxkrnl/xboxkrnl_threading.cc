@@ -1034,7 +1034,7 @@ dword_result_t KeSetAffinityThread_entry(lpvoid_t thread_ptr, dword_t affinity,
     *previous_affinity_ptr = uint32_t(1) << thread->active_cpu();
   }
   thread->SetAffinity(affinity);
-  HwThreadTurns::Update(thread.get(), context);
+  HwThreadTurns::Update(thread.get(), context, false);
   return X_STATUS_SUCCESS;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetAffinityThread, kThreading, kImplemented);
@@ -1076,7 +1076,7 @@ dword_result_t KeSetBasePriorityThread_entry(lpvoid_t thread_ptr,
       prev_priority = thread->QueryPriority();
       thread->SetPriority(increment);
     }
-    HwThreadTurns::Update(thread.get(), context);
+    HwThreadTurns::Update(thread.get(), context, true);
   }
 
   return prev_priority;
@@ -2948,7 +2948,7 @@ dword_result_t KeSetPriorityThread_entry(pointer_t<X_KTHREAD> thread_ptr,
   }
 
   xeKeKfReleaseSpinLock(context, &prcb->spin_lock, old_irql);
-  HwThreadTurns::Update(thread_ref.get(), context);
+  HwThreadTurns::Update(thread_ref.get(), context, true);
   return old_priority;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeSetPriorityThread, kThreading, kImplemented);

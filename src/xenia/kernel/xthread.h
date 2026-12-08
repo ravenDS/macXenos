@@ -574,6 +574,12 @@ class XThread : public XObject, public cpu::Thread {
     // Kernel calls it is inside (low 32 bits) and a count of its kernel call
     // entries and returns (high 32 bits), written by the thread only.
     std::atomic<uint64_t> kernel_calls{0};
+    // The kernel call it is inside (an export's name), written by the thread
+    // only.
+    std::atomic<const char*> kernel_call{nullptr};
+    // What is left of its quantum while it does not run, in microseconds, or
+    // -1 for a whole one.
+    int32_t quantum_left_us = -1;
     bool logged = false;
   };
   HwTurn& hw_turn() { return hw_turn_; }
