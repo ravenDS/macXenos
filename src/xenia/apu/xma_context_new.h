@@ -69,6 +69,8 @@ class XmaContextNew : public XmaContext {
   // The host side of the stream's position: a partly played frame, a pending
   // loop, the trim of the frame before.
   void ResetStreamLocked();
+  // The decoder's overlap from the frames before.
+  void ResetDecoderHistoryLocked();
   static void SwapInputBuffer(XMA_CONTEXT_DATA* data);
   // Convert sampling rate from ID to frequency.
   static int GetSampleRate(int id);
@@ -150,6 +152,9 @@ class XmaContextNew : public XmaContext {
   // Maximum subframe blocks to output from the current frame (loop end
   // truncation).  0 means no limit.
   uint8_t loop_frame_output_limit_ = 0;
+  // The work buffer (physical) marked with kWorkBufferHistoryMark while the
+  // decoder holds the history of its stream, 0 if none is.
+  uint32_t history_work_buffer_ptr_ = 0;
   // When true, the next decoded frame should skip leading subframes per
   // loop_subframe_skip (loop start adjustment).
   bool loop_start_skip_pending_ = false;

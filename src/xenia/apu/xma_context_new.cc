@@ -12,6 +12,7 @@
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/memory.h"
 #include "xenia/base/platform.h"
 #include "xenia/base/profiling.h"
 
@@ -48,11 +49,24 @@ DEFINE_bool(
     "at each pass (OutRun Online Arcade's engine clicked, GitHub issue 25).",
     "APU");
 
+DEFINE_bool(
+    xma_work_buffer_history, true,
+    "Start an XMA context's decoding afresh when the title zeroes its work "
+    "buffer, where the console keeps a stream's overlap: a voice the title "
+    "flushes then starts its next sound without the tail of the one before. "
+    "The decoder marks the first 4 bytes of the work buffer to tell.",
+    "APU");
+
 // Credits for most of this code goes to:
 // https://github.com/koolkdev/libertyv/blob/master/libav_wrapper/xma2dec.c
 
 namespace xe {
 namespace apu {
+
+// At the start of a context's work buffer while the decoder holds the history
+// of the stream it was written for. The title zeroing the work buffer, as an
+// XMA playback flush does, erases it.
+constexpr uint32_t kWorkBufferHistoryMark = 0x584D4148;  // XMAH
 
 XmaContextNew::XmaContextNew() = default;
 
@@ -140,6 +154,15 @@ bool XmaContextNew::Work() {
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   XMA_CONTEXT_DATA data(context_ptr);
   const XMA_CONTEXT_DATA initial_data = data;
+
+  if (history_work_buffer_ptr_ &&
+      (data.work_buffer_ptr != history_work_buffer_ptr_ ||
+       xe::load_and_swap<uint32_t>(memory()->TranslatePhysical(
+           history_work_buffer_ptr_)) != kWorkBufferHistoryMark)) {
+    XELOGAPU("XmaContext {}: Work buffer cleared, decoding afresh", id());
+    ResetStreamLocked();
+    ResetDecoderHistoryLocked();
+  }
 
   if (!data.output_buffer_valid) {
     return true;
@@ -258,6 +281,13 @@ bool XmaContextNew::Work() {
   XELOGAPU("XmaContext {}: Read Output: {} Write Output: {}", id(),
            data.output_buffer_read_offset, data.output_buffer_write_offset);
 
+  if (av_context_ && data.work_buffer_ptr && cvars::xma_work_buffer_history) {
+    xe::store_and_swap<uint32_t>(
+        memory()->TranslatePhysical(data.work_buffer_ptr),
+        kWorkBufferHistoryMark);
+    history_work_buffer_ptr_ = data.work_buffer_ptr;
+  }
+
   StoreContextMerged(data, initial_data, context_ptr);
   return true;
 }
@@ -278,6 +308,14 @@ void XmaContextNew::ResetStreamLocked() {
   prev_trim_end_ = 0;
 }
 
+void XmaContextNew::ResetDecoderHistoryLocked() {
+  // The codec's flush drops the overlap it keeps from the last frame.
+  if (av_context_) {
+    avcodec_flush_buffers(av_context_);
+  }
+  history_work_buffer_ptr_ = 0;
+}
+
 void XmaContextNew::Disable() { set_is_enabled(false); }
 
 void XmaContextNew::Release() {
@@ -287,6 +325,7 @@ void XmaContextNew::Release() {
 
   // The next title voice to get this context starts its own stream.
   ResetStreamLocked();
+  ResetDecoderHistoryLocked();
 
   set_is_allocated(false);
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
