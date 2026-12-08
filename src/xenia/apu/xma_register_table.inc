@@ -57,15 +57,20 @@ XE_XMA_REGISTER_CONTEXT_GROUP(0x0620, Unknown620)
 // 0x062A..0x0641 : zero?
 // 0x0642..0x0644 : ???
 // 0x0645..0x064F : zero?
+// Sets the contexts' valid bits: they are decoded (XMAEnableContext).
 XE_XMA_REGISTER_CONTEXT_GROUP(0x0650, Kick)
 // 0x065A..0x065F : zero?
 XE_XMA_REGISTER_CONTEXT_GROUP(0x0660, Unknown660)
 // 0x066A..0x0681 : zero?
 // 0x0682..0x0684 : ???
 // 0x0685..0x068F : zero?
+// Clears the contexts' valid bits: they stop being decoded
+// (XMADisableContext).
 XE_XMA_REGISTER_CONTEXT_GROUP(0x0690, Lock)
 // 0x069A..0x069F : zero?
-XE_XMA_REGISTER_CONTEXT_GROUP(0x06A0, Clear)
+// Clears the contexts' error status, DWORD 2 bits 26-31. XMAEnableContext
+// writes it before the kick.
+XE_XMA_REGISTER_CONTEXT_GROUP(0x06A0, ClearError)
 
 //---------------------------------------------------------------------------//
 

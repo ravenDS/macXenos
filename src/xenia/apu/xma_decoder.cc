@@ -336,6 +336,15 @@ void XmaDecoder::ReleaseContext(uint32_t guest_ptr) {
   context_bitmap_.Release(context_id);
 }
 
+void XmaDecoder::ResetContextStream(uint32_t guest_ptr) {
+  auto context_id = GetContextId(guest_ptr);
+  assert_true(context_id >= 0);
+  if (context_id < 0) {
+    return;
+  }
+  contexts_[context_id]->ResetStream();
+}
+
 bool XmaDecoder::BlockOnContext(uint32_t guest_ptr, bool poll) {
   auto context_id = GetContextId(guest_ptr);
   assert_true(context_id >= 0);
@@ -450,15 +459,14 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
       context.Block(false);
       value &= value - 1;
     }
-  } else if (r >= XmaRegister::Context0Clear &&
-             r <= XmaRegister::Context9Clear) {
-    // Context clear command.
-    // This will reset the given hardware contexts.
-    const uint32_t base_context_id = (r - XmaRegister::Context0Clear) * 32;
+  } else if (r >= XmaRegister::Context0ClearError &&
+             r <= XmaRegister::Context9ClearError) {
+    // Clears the given contexts' error status, and nothing else: the buffers,
+    // offsets and decoding position stay as the title set them.
+    const uint32_t base_context_id = (r - XmaRegister::Context0ClearError) * 32;
     while (value) {
       const uint32_t context_id = base_context_id + std::countr_zero(value);
-      auto& context = *contexts_[context_id];
-      context.Clear();
+      contexts_[context_id]->ClearError();
       value &= value - 1;
     }
   } else {

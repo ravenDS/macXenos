@@ -36,7 +36,7 @@ class XmaContextFake : public XmaContext {
   bool Work() override;
 
   void Enable() override;
-  void Clear() override;
+  void ResetStream() override;
   void Disable() override;
   void Release() override;
 

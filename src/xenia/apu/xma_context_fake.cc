@@ -139,24 +139,9 @@ void XmaContextFake::Enable() {
   set_is_enabled(true);
 }
 
-void XmaContextFake::Clear() {
+void XmaContextFake::ResetStream() {
   std::lock_guard<xe_mutex> lock(lock_);
-  XELOGAPU("XmaContextFake: reset context {}", id());
-
-  auto context_ptr = memory()->TranslateVirtual(guest_ptr());
-  XMA_CONTEXT_DATA data(context_ptr);
-
-  data.input_buffer_0_valid = 0;
-  data.input_buffer_1_valid = 0;
-  data.output_buffer_valid = 0;
-
-  data.input_buffer_read_offset = 0;
-  data.output_buffer_read_offset = 0;
-  data.output_buffer_write_offset = 0;
-  data.input_buffer_read_offset = kBitsPerPacketHeader;
-
   current_frame_remaining_subframes_ = 0;
-  data.Store(context_ptr);
 }
 
 void XmaContextFake::Disable() {
@@ -170,6 +155,7 @@ void XmaContextFake::Release() {
   std::lock_guard<xe_mutex> lock(lock_);
   assert_true(is_allocated_ == true);
 
+  current_frame_remaining_subframes_ = 0;
   set_is_allocated(false);
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));  // Zero it.

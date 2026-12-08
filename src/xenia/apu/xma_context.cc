@@ -15,6 +15,7 @@
 #include "xenia/apu/xma_decoder.h"
 #include "xenia/base/bit_stream.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/memory.h"
 #include "xenia/base/platform.h"
 #include "xenia/base/profiling.h"
 #include "xenia/base/ring_buffer.h"
@@ -41,6 +42,15 @@ XmaContext::XmaContext()
           xe::threading::Event::CreateAutoResetEvent(false)) {}
 
 XmaContext::~XmaContext() {}
+
+void XmaContext::ClearError() {
+  std::lock_guard<xe_mutex> lock(lock_);
+  // DWORD 2 alone: input_buffer_read_offset below the error bits is the
+  // decoder's and the title's, not this register's.
+  uint8_t* dword_2 = memory()->TranslateVirtual<uint8_t*>(guest_ptr()) + 8;
+  xe::store_and_swap<uint32_t>(dword_2, xe::load_and_swap<uint32_t>(dword_2) &
+                                            ((UINT32_C(1) << 26) - 1));
+}
 
 void XmaContext::DumpRaw(AVFrame* frame, int id) {
   FILE* outfile =

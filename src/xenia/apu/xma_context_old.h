@@ -38,11 +38,12 @@ class XmaContextOld : public XmaContext {
   bool Work();
 
   void Enable();
-  void Clear();
+  void ResetStream();
   void Disable();
   void Release();
 
  private:
+  void ResetStreamLocked();
   static void SwapInputBuffer(XMA_CONTEXT_DATA* data);
   static bool TrySetupNextLoop(XMA_CONTEXT_DATA* data,
                                bool ignore_input_buffer_offset);

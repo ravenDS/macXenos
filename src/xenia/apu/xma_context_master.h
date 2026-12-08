@@ -38,7 +38,6 @@ class XmaContextMaster : public XmaContext {
   bool Work();
 
   void Enable();
-  void Clear();
   void Disable();
   void Release();
 

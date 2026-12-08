@@ -156,6 +156,18 @@ dword_result_t XMAInitializeContext_entry(
     return X_E_FALSE;
   }
 
+  // Like the output buffer, the work buffer is the decoder's: the console
+  // keeps a stream's overlap there.
+  uint32_t work_buffer_guest_ptr = context_init->work_buffer;
+  uint32_t work_buffer_physical_address = 0;
+  if (work_buffer_guest_ptr) {
+    work_buffer_physical_address =
+        kernel_memory()->GetPhysicalAddress(work_buffer_guest_ptr);
+    if (work_buffer_physical_address == UINT32_MAX) {
+      work_buffer_physical_address = 0;
+    }
+  }
+
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));
 
   XMA_CONTEXT_DATA context(context_ptr);
@@ -170,7 +182,7 @@ dword_result_t XMAInitializeContext_entry(
   context.output_buffer_ptr = output_buffer_physical_address;
   context.output_buffer_block_count = context_init->output_buffer_block_count;
 
-  // context.work_buffer = context_init->work_buffer;  // ?
+  context.work_buffer_ptr = work_buffer_physical_address;
   context.subframe_decode_count = context_init->subframe_decode_count;
   context.is_stereo = context_init->channel_count >= 1;
   context.sample_rate = context_init->sample_rate;
@@ -183,7 +195,11 @@ dword_result_t XMAInitializeContext_entry(
 
   context.Store(context_ptr);
 
-  StoreXmaContextIndexedRegister(kernel_state(), 0x1A80, context_ptr);
+  // The console writes no register here, so the stream starts at the title's
+  // InputBufferReadOffset; only the decoder's host side of the stream the
+  // context had goes.
+  kernel_state()->emulator()->audio_system()->xma_decoder()->ResetContextStream(
+      context_ptr);
 
   return 0;
 }

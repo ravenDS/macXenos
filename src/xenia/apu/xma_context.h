@@ -218,7 +218,13 @@ class XmaContext {
     }
     return true;
   }
-  virtual void Clear() {};
+  // The ClearError register: clears the error status (DWORD 2 bits 26-31)
+  // and nothing else.
+  void ClearError();
+  // The title (re)initialized the context (XMAInitializeContext): the host
+  // side of the stream it was decoding, a partly played frame or a pending
+  // loop, goes. The guest context data is the title's.
+  virtual void ResetStream() {};
   virtual void Disable() {};
   virtual void Release() {};
 

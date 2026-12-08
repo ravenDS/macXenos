@@ -61,12 +61,14 @@ class XmaContextNew : public XmaContext {
   bool Work();
 
   void Enable();
-  void Clear();
+  void ResetStream();
   void Disable();
   void Release();
 
  private:
-  void ClearLocked(XMA_CONTEXT_DATA* data);
+  // The host side of the stream's position: a partly played frame, a pending
+  // loop, the trim of the frame before.
+  void ResetStreamLocked();
   static void SwapInputBuffer(XMA_CONTEXT_DATA* data);
   // Convert sampling rate from ID to frequency.
   static int GetSampleRate(int id);

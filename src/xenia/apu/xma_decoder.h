@@ -42,6 +42,9 @@ class XmaDecoder {
 
   uint32_t AllocateContext();
   void ReleaseContext(uint32_t guest_ptr);
+  // The title (re)initialized the context: the host side of the stream it
+  // was decoding goes.
+  void ResetContextStream(uint32_t guest_ptr);
   bool BlockOnContext(uint32_t guest_ptr, bool poll);
 
   uint32_t ReadRegister(uint32_t addr);

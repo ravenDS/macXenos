@@ -123,27 +123,16 @@ void XmaContextOld::Enable() {
   set_is_enabled(true);
 }
 
-void XmaContextOld::Clear() {
+void XmaContextOld::ResetStream() {
   std::lock_guard<xe_mutex> lock(lock_);
-  XELOGAPU("XmaContext: reset context {}", id());
+  ResetStreamLocked();
+}
 
-  auto context_ptr = memory()->TranslateVirtual(guest_ptr());
-  XMA_CONTEXT_DATA data(context_ptr);
-
-  data.input_buffer_0_valid = 0;
-  data.input_buffer_1_valid = 0;
-  data.output_buffer_valid = 0;
-
-  data.input_buffer_read_offset = 0;
-  data.output_buffer_read_offset = 0;
-  data.output_buffer_write_offset = 0;
-
+void XmaContextOld::ResetStreamLocked() {
   xma_frame_.fill(0);
   split_frame_len_ = 0;
   split_frame_len_partial_ = 0;
   split_frame_padding_start_ = 0;
-
-  data.Store(context_ptr);
 }
 
 void XmaContextOld::Disable() {
@@ -157,6 +146,7 @@ void XmaContextOld::Release() {
   std::lock_guard<xe_mutex> lock(lock_);
   assert_true(is_allocated_ == true);
 
+  ResetStreamLocked();
   set_is_allocated(false);
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));  // Zero it.

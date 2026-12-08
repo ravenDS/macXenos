@@ -264,26 +264,13 @@ bool XmaContextNew::Work() {
 
 void XmaContextNew::Enable() { set_is_enabled(true); }
 
-void XmaContextNew::Clear() {
+void XmaContextNew::ResetStream() {
   std::lock_guard<xe_mutex> lock(lock_);
-
-  auto context_ptr = memory()->TranslateVirtual(guest_ptr());
-  XMA_CONTEXT_DATA data(context_ptr);
-  ClearLocked(&data);
-  data.Store(context_ptr);
+  XELOGAPU("XmaContext {}: Stream reset", id());
+  ResetStreamLocked();
 }
 
-void XmaContextNew::ClearLocked(XMA_CONTEXT_DATA* data) {
-  XELOGAPU("XmaContext: reset context {}", id());
-
-  data->input_buffer_0_valid = 0;
-  data->input_buffer_1_valid = 0;
-  data->output_buffer_valid = 0;
-
-  data->input_buffer_read_offset = kBitsPerPacketHeader;
-  data->output_buffer_read_offset = 0;
-  data->output_buffer_write_offset = 0;
-
+void XmaContextNew::ResetStreamLocked() {
   current_frame_remaining_subframes_ = 0;
   loop_frame_output_limit_ = 0;
   loop_start_skip_pending_ = false;
@@ -297,6 +284,9 @@ void XmaContextNew::Release() {
   // Lock it in case the decoder thread is working on it now.
   std::lock_guard<xe_mutex> lock(lock_);
   assert_true(is_allocated());
+
+  // The next title voice to get this context starts its own stream.
+  ResetStreamLocked();
 
   set_is_allocated(false);
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
@@ -1131,7 +1121,7 @@ void XmaContextNew::StoreContextMerged(const XMA_CONTEXT_DATA& data,
   // DWORD 4: decoder owns current_buffer
   fresh.current_buffer = data.current_buffer;
 
-  // DWORD 9: decoder owns output_buffer_read_offset (reset by ClearLocked)
+  // DWORD 9: decoder owns output_buffer_read_offset
   fresh.output_buffer_read_offset = data.output_buffer_read_offset;
 
   fresh.Store(context_ptr);
