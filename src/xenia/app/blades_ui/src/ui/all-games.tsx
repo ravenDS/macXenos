@@ -54,14 +54,21 @@ const titleOf = (game: RecentTitle) => {
   return game.disc ? t("allGames.disc", { name, disc: game.disc }) : name;
 };
 
-const byName = (a: RecentTitle, b: RecentTitle) =>
-  titleOf(a).localeCompare(titleOf(b), undefined, { numeric: true, sensitivity: "base" });
+/** Names compared as read: case and accents aside, numbers by value. Made
+    once: a collator made for every comparison (localeCompare's options) cost
+    a library of a thousand games tens of milliseconds on each sort. */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** Most recently played: played games newest first, then the rest A to Z.
     Each of the other two orders' partner is that order backwards. */
 export function sorted(games: RecentTitle[], sort: Sort): RecentTitle[] {
   const alpha = sort === "alpha" || sort === "alphaReverse";
-  const list = [...games].sort(alpha ? byName : (a, b) => b.lastPlayed - a.lastPlayed || byName(a, b));
+  // Each name worked out once, rather than at every comparison.
+  const named = games.map((game) => ({ game, name: titleOf(game) }));
+  type Named = (typeof named)[number];
+  const byName = (a: Named, b: Named) => collator.compare(a.name, b.name);
+  named.sort(alpha ? byName : (a, b) => b.game.lastPlayed - a.game.lastPlayed || byName(a, b));
+  const list = named.map(({ game }) => game);
   return sort === "alphaReverse" || sort === "leastRecent" ? list.reverse() : list;
 }
 

@@ -74,21 +74,29 @@ export function getLanguage(): ActiveLanguage {
   return active;
 }
 
+// intlLocale's answer, with the language and the Mac's languages it was
+// worked out for: every t() asks for it.
+let localeFor: { active: ActiveLanguage; languages: readonly string[]; locale: string } | null = null;
+
 /**
  * The locale Intl formats in: the first of the Mac's languages that reads
  * the active language (en-GB, fr-CA, zh-Hant-TW), else the language itself.
  */
 export function intlLocale(): string {
   if (active === PSEUDO) return "en";
+  if (localeFor?.active === active && localeFor.languages === systemLanguages) return localeFor.locale;
+  let locale: string = active;
   for (const tag of systemLanguages) {
     if (localeForTag(tag) !== active) continue;
     try {
-      return Intl.getCanonicalLocales(tag)[0] ?? active;
+      locale = Intl.getCanonicalLocales(tag)[0] ?? active;
+      break;
     } catch {
       // Not a tag Intl knows; try the next.
     }
   }
-  return active;
+  localeFor = { active, languages: systemLanguages, locale };
+  return locale;
 }
 
 /** The text for `key` in the current language; English for any key the
@@ -108,8 +116,19 @@ export function formatPercent(fraction: number): string {
   return formatNumber(fraction, { style: "percent", maximumFractionDigits: 0 });
 }
 
+// One formatter per locale and options, made the first time: making one is
+// slow, and a game list formats a date for every game played.
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
 export function formatDate(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat(intlLocale(), options).format(date);
+  const locale = intlLocale();
+  const key = `${locale} ${JSON.stringify(options)}`;
+  let formatter = dateFormats.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    dateFormats.set(key, formatter);
+  }
+  return formatter.format(date);
 }
 
 export function formatTime(date: Date): string {
