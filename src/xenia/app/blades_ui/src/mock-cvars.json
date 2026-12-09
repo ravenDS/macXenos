@@ -2708,6 +2708,15 @@
 "description": "Allows loading of plugins/trainers from plugins\\title_id\\plugin.xex. Plugin are homebrew xex modules which can be used for making mods. This feature is experimental.",
 "changed": false
 },
+"vfs_create_content_parents": {
+"name": "vfs_create_content_parents",
+"category": "Content",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Create missing folders when a title creates a file in the hard drive's content tree (Partition1\\Content). Forza Motorsport 4's Disc 2 install writes its packages there without making the folders first and showed a disc read error at 0%. false restores OBJECT_PATH_NOT_FOUND.",
+"changed": false
+},
 "ffmpeg_verbose": {
 "name": "ffmpeg_verbose",
 "category": "APU",
@@ -2760,6 +2769,51 @@
 "value": false,
 "defaultValue": false,
 "description": "Enables Music Player playback.",
+"changed": false
+},
+"xma_decode_subframe": {
+"name": "xma_decode_subframe",
+"category": "APU",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Start an XMA context's first frame at the subframe in context DWORD1 bits 24-26, as the console does for a sample-accurate start. False reads those bits as output headroom, the old behavior: the first frame then decodes in full and the context hands out up to 7 subframes more than the sound has (GTA V froze in its prologue, GitHub issue 16).",
+"changed": false
+},
+"xma_frame_trim": {
+"name": "xma_frame_trim",
+"category": "APU",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Leave out the leading and trailing samples an XMA frame header marks as encoder delay and padding, in whole 128-sample subframes. Without it every sound starts with 384 samples of silence and ends with padding, so a sound the title loops by queueing its buffer again has a 13-22 ms gap at each pass (OutRun Online Arcade's engine clicked, GitHub issue 25).",
+"changed": false
+},
+"xma_work_buffer_history": {
+"name": "xma_work_buffer_history",
+"category": "APU",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Start an XMA context's decoding afresh when the title zeroes its work buffer, where the console keeps a stream's overlap: a voice the title flushes then starts its next sound without the tail of the one before. The decoder marks the first 4 bytes of the work buffer to tell.",
+"changed": false
+},
+"hw_thread_turns_priority": {
+"name": "hw_thread_turns_priority",
+"category": "Kernel",
+"type": "int",
+"value": 17,
+"defaultValue": 17,
+"description": "Guest threads at this priority or higher run one at a time on each hardware thread, by priority, as on the console: 17 is the highest a title thread gets (time critical and audio threads), 1 is every thread (experimental), 0 is off (all threads run in parallel).",
+"changed": false
+},
+"hw_thread_turns_log": {
+"name": "hw_thread_turns_log",
+"category": "Kernel",
+"type": "bool",
+"value": false,
+"defaultValue": false,
+"description": "Log the threads that take turns on a hardware thread, and every 5 s for each hardware thread and priority how often and how long threads ran and waited in their turn, how many kernel calls guest code made and how many of them put a thread back in line.",
 "changed": false
 },
 "apu_max_queued_frames": {
@@ -3230,6 +3284,15 @@
 "description": "Diagnostic (default off): async-I/O completion ledger for the DOA5 load-stall hunt. Logs NtCreateFile opens and NtReadFile issues (path, offset, length, sync, event, APC routine/context, io_status_block, thid/LR, bytes/status), tracks completion-APC queued-vs-delivered, and on the spin detector dumps outstanding (queued-but-undelivered) completion APCs older than a threshold. Goal: find an issued read whose completion is never delivered, or prove all I/O completed (then the queue waits on a non-I/O job). Revert before any fix.",
 "changed": false
 },
+"log_file_io": {
+"name": "log_file_io",
+"category": "Kernel",
+"type": "bool",
+"value": false,
+"defaultValue": false,
+"description": "Diagnostic: log every NtCreateFile (path, status, guest lr) and every failed or short NtReadFile.",
+"changed": false
+},
 "log_string_format_kernel_calls": {
 "name": "log_string_format_kernel_calls",
 "category": "Logging",
@@ -3338,6 +3401,15 @@
 "description": "Report add-on content (DLC, content type 00000002) as fully licensed, with every license bit set, when a title opens it, as DashLaunch's contpatch does on a modded console. Copies of add-ons often carry only the license any console gets, which some titles treat as a trial and hide offline. The title's own license (trial or full game) is not affected.\n all = every title.\n per_game = only titles whose game config sets addon_full_license_title.\n off = the license in the package, plus license_mask.\nFor a title that misbehaves with it, set off in that title's game config.",
 "changed": false
 },
+"content_thumbnail_beside_header": {
+"name": "content_thumbnail_beside_header",
+"category": "Content",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Keep a content package's thumbnail beside its header (Headers/<type>/<name>.thumbnail.png), not as __thumbnail.png inside the package, and hide a __thumbnail.png that earlier builds left in a package from the title. Titles that list their save folder took that file for their save (Ridge Racer 6: \"Game Data is corrupted\"). Off restores the old layout.",
+"changed": false
+},
 "show_achievement_notification": {
 "name": "show_achievement_notification",
 "category": "UI",
@@ -3363,6 +3435,15 @@
 "value": false,
 "defaultValue": false,
 "description": "Enables usage of stereoscopic mode in titles.",
+"changed": false
+},
+"log_input_census": {
+"name": "log_input_census",
+"category": "HID",
+"type": "bool",
+"value": false,
+"defaultValue": false,
+"description": "Log each distinct input/notification API call tuple (api, arguments, result, guest caller) once, and call counts every 5 seconds. Diagnostics for titles that ignore input.",
 "changed": false
 },
 "save_root": {
@@ -3399,6 +3480,15 @@
 "value": false,
 "defaultValue": false,
 "description": "Enable Avatar Initialization\nOnly set true when testing Avatar games. Certain games may crash due to requirement of full avatar implementation.",
+"changed": false
+},
+"swap_disc_restore_launch_disc": {
+"name": "swap_disc_restore_launch_disc",
+"category": "Content",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "When a title swaps back to the disc it was launched from, point game: and d: back at that disc (they stay on the other disc image otherwise).",
 "changed": false
 },
 "xnet_resolve_own_address": {
