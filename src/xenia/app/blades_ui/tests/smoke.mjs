@@ -266,7 +266,10 @@ const tests = {
     // A game's pane there, and A plays it.
     await focusRow(page, "Alan Wake");
     const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
-    expect((await page.eval(pane)).startsWith("Alan WakeNot played yet/Volumes/"), `pane: ${await page.eval(pane)}`);
+    expect((await page.eval(pane)).startsWith("Alan WakeNot played yet"), `pane: ${await page.eval(pane)}`);
+    // Its file, at the foot of the pane.
+    expect((await page.eval(pane)).endsWith("Path/Volumes/Plex/Emulation/Xbox 360 Decompressed/Alan Wake.iso"),
+      `pane: ${await page.eval(pane)}`);
     await page.eval("window.webkit = { messageHandlers: { xenia: { postMessage: (m) => (window.sent ??= []).push(m) } } }");
     await page.key("Enter");
     const sent = await page.eval("JSON.stringify((window.sent ?? []).filter((m) => m.op === 'launch'))");
@@ -824,14 +827,15 @@ const tests = {
     const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
     const text = await page.eval(pane);
     for (const part of [
-      "Played today/Games/Sonic Generations (World).isoVersion2.0.80.0RegionWorldAchievements12/50Title ID534507F6Media ID2E8C1B6ASize7.8 GB",
+      "Played todayVersion2.0.80.0RegionWorldAchievements12/50Title ID534507F6Media ID2E8C1B6ASize7.8 GB",
       "Game patches",
       "Current global setting: Enabled",
-      "3 patches in its patch files, 1 on.",
+      "3 patches available, 1 enabled.",
       "Installed content",
       "Nothing installed for this game."
     ])
       expect(text.includes(part), `the pane lacks "${part}": ${text}`);
+    expect(text.endsWith("Path/Games/Sonic Generations (World).iso"), `the path is not at the foot: ${text}`);
     const manage = "[...document.querySelectorAll('.blade[data-state=open] .menu-detail:not([hidden]) .pane-button')].find((b) => b.textContent === 'Manage content')?.getAttribute('aria-disabled')";
     expect((await page.eval(manage)) === "true", "Manage content isn't disabled without content");
     const bladeLegend = "[...document.querySelectorAll('.blade[data-state=open] .legend-entry')].map((e) => e.textContent).join(' | ')";

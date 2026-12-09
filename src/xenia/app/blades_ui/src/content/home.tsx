@@ -201,7 +201,8 @@ function InstalledContentBlock({ title, details }: { title: RecentTitle; details
   );
 }
 
-/** What a game's file says of it, its patches and its content. */
+/** What a game's file says of it, its patches and its content, and at the
+    foot where the file is. */
 function GamePane({ title }: { title: RecentTitle }) {
   const { gameDetails, titleOpen } = useNative();
   const details = gameDetails?.path === title.path ? gameDetails : null;
@@ -236,7 +237,6 @@ function GamePane({ title }: { title: RecentTitle }) {
   return (
     <>
       <p>{title.lastPlayed ? whenPlayed(title.lastPlayed) : t("played.never")}</p>
-      <p className="menu-spec m-0 text-[0.78em] [overflow-wrap:anywhere]">{title.path}</p>
       {about.length || ids.length ? (
         // One list, so both groups' values line up.
         <dl className="content-facts game-facts m-0 grid">
@@ -252,6 +252,8 @@ function GamePane({ title }: { title: RecentTitle }) {
       ) : null}
       <GamePatchesBlock title={title} details={details} />
       <InstalledContentBlock title={title} details={details} />
+      <p className="pane-subheading m-0">{t("home.game.path")}</p>
+      <p className="menu-spec m-0 text-[0.78em] [overflow-wrap:anywhere]">{title.path}</p>
       {/* Choosing it quits the game that's running: said while one is. */}
       {titleOpen ? <Aside>{t("home.recent.switch")}</Aside> : null}
     </>
