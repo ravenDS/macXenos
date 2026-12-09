@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Prestaties",
   "home.game.reading": "Gamegegevens lezen…",
   "home.game.unreadable": "Het bestand van deze game kon niet worden gelezen: misschien is het verplaatst.",
-  "region.free": "Regiovrij",
+  "region.world": "Wereld",
   "region.other": "Anders ({mask})",
   "home.patches": "Gamepatches",
   "home.patches.default": "Standaard",

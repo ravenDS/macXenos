@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "업적",
   "home.game.reading": "게임 정보를 읽는 중…",
   "home.game.unreadable": "이 게임의 파일을 읽을 수 없습니다. 파일이 이동되었을 수 있습니다.",
-  "region.free": "지역 제한 없음",
+  "region.world": "전 세계",
   "region.other": "기타({mask})",
   "home.patches": "게임 패치",
   "home.patches.default": "기본값",

@@ -677,7 +677,7 @@ export const en = {
   "home.game.achievements": "Achievements",
   "home.game.reading": "Reading the game’s details…",
   "home.game.unreadable": "Couldn’t read this game’s file: it may have moved.",
-  "region.free": "Region free",
+  "region.world": "World",
   "region.other": "Other ({mask})",
   "home.patches": "Game patches",
   "home.patches.default": "Default",

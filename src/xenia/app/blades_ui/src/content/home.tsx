@@ -107,11 +107,11 @@ function fileName(path: string): string {
 
 const hex8 = (value: number) => (value >>> 0).toString(16).toUpperCase().padStart(8, "0");
 
-/** "NTSC-U/PAL", or "Region free". The names are the same in every
-    language. */
+/** "NTSC-U/PAL", or "World" for a game that plays in every region. The
+    regions' names are the same in every language. */
 export function regionText(mask: number): string {
   const regions = mask >>> 0;
-  if (regions === 0xffffffff) return t("region.free");
+  if (regions === 0xffffffff) return t("region.world");
   const names: string[] = [];
   if (regions & 0xff) names.push("NTSC-U");
   if (regions & 0xff00) names.push("NTSC-J");

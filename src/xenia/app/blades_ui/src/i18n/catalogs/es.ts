@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Logros",
   "home.game.reading": "Leyendo los detalles del juego…",
   "home.game.unreadable": "No se pudo leer el archivo de este juego: puede que se haya movido.",
-  "region.free": "Sin región",
+  "region.world": "Mundial",
   "region.other": "Otra ({mask})",
   "home.patches": "Parches del juego",
   "home.patches.default": "Predeterminado",

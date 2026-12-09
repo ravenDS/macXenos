@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Prestationer",
   "home.game.reading": "Läser spelets uppgifter …",
   "home.game.unreadable": "Det gick inte att läsa spelets fil: den kan ha flyttats.",
-  "region.free": "Regionsfri",
+  "region.world": "Världen",
   "region.other": "Annan ({mask})",
   "home.patches": "Spelpatchar",
   "home.patches.default": "Standard",

@@ -652,7 +652,7 @@ export default {
   "home.game.achievements": "Достижения",
   "home.game.reading": "Чтение сведений об игре…",
   "home.game.unreadable": "Не удалось прочитать файл этой игры: возможно, он перемещён.",
-  "region.free": "Без региона",
+  "region.world": "Весь мир",
   "region.other": "Другой ({mask})",
   "home.patches": "Патчи игры",
   "home.patches.default": "По умолчанию",

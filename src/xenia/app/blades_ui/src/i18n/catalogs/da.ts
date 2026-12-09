@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Præstationer",
   "home.game.reading": "Læser spillets oplysninger…",
   "home.game.unreadable": "Spillets fil kunne ikke læses: den er måske flyttet.",
-  "region.free": "Regionsfri",
+  "region.world": "Verden",
   "region.other": "Anden ({mask})",
   "home.patches": "Spilpatches",
   "home.patches.default": "Standard",

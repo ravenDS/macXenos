@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Saavutukset",
   "home.game.reading": "Luetaan pelin tietoja…",
   "home.game.unreadable": "Pelin tiedostoa ei voitu lukea: se on ehkä siirretty.",
-  "region.free": "Aluevapaa",
+  "region.world": "Maailma",
   "region.other": "Muu ({mask})",
   "home.patches": "Pelin paikkaukset",
   "home.patches.default": "Oletus",

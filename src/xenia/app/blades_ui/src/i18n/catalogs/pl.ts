@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Osiągnięcia",
   "home.game.reading": "Odczytywanie szczegółów gry…",
   "home.game.unreadable": "Nie udało się odczytać pliku tej gry: mógł zostać przeniesiony.",
-  "region.free": "Bez blokady regionu",
+  "region.world": "Świat",
   "region.other": "Inny ({mask})",
   "home.patches": "Łatki gry",
   "home.patches.default": "Domyślnie",

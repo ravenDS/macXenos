@@ -740,7 +740,7 @@ const tests = {
     const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
     const text = await page.eval(pane);
     for (const part of [
-      "Played today/Games/Sonic Generations (World).isoVersion2.0.80.0RegionRegion freeAchievements12/50Title ID534507F6Media ID2E8C1B6ASize7.8 GB",
+      "Played today/Games/Sonic Generations (World).isoVersion2.0.80.0RegionWorldAchievements12/50Title ID534507F6Media ID2E8C1B6ASize7.8 GB",
       "Game patches",
       "Current global setting: Enabled",
       "3 patches in its patch files, 1 on.",

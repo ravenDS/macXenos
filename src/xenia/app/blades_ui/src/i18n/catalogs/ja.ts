@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "実績",
   "home.game.reading": "ゲームの詳細を読み込んでいます…",
   "home.game.unreadable": "このゲームのファイルを読み込めませんでした。移動された可能性があります。",
-  "region.free": "リージョンフリー",
+  "region.world": "全世界",
   "region.other": "その他（{mask}）",
   "home.patches": "ゲームパッチ",
   "home.patches.default": "デフォルト",

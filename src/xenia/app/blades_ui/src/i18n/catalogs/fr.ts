@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Succès",
   "home.game.reading": "Lecture des détails du jeu…",
   "home.game.unreadable": "Impossible de lire le fichier de ce jeu : il a peut-être été déplacé.",
-  "region.free": "Sans zone",
+  "region.world": "Monde",
   "region.other": "Autre ({mask})",
   "home.patches": "Patchs de jeu",
   "home.patches.default": "Par défaut",

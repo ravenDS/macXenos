@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "成就",
   "home.game.reading": "正在读取游戏详情…",
   "home.game.unreadable": "无法读取此游戏的文件：它可能已被移动。",
-  "region.free": "全区",
+  "region.world": "全球",
   "region.other": "其他（{mask}）",
   "home.patches": "游戏补丁",
   "home.patches.default": "默认",

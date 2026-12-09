@@ -672,7 +672,7 @@ export default {
   "home.game.achievements": "Prestasjoner",
   "home.game.reading": "Leser spillets detaljer …",
   "home.game.unreadable": "Kunne ikke lese spillets fil: den kan ha blitt flyttet.",
-  "region.free": "Regionfri",
+  "region.world": "Verden",
   "region.other": "Annen ({mask})",
   "home.patches": "Spillpatcher",
   "home.patches.default": "Standard",
