@@ -10,6 +10,7 @@
 #ifndef XENIA_EMULATOR_H_
 #define XENIA_EMULATOR_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -29,6 +30,7 @@
 #include "xenia/patcher/plugin_loader.h"
 #include "xenia/ui/immediate_drawer.h"
 #include "xenia/vfs/device.h"
+#include "xenia/vfs/slow_disk_monitor.h"
 #include "xenia/vfs/virtual_file_system.h"
 #include "xenia/xbox.h"
 
@@ -251,6 +253,11 @@ class Emulator {
   // Launches a game from an STFS container file.
   X_STATUS LaunchStfsContainer(const std::filesystem::path& path);
 
+  // Launches a game from the STFS package at |package_path| inside the disc
+  // image at |path|, which is already mounted at \Device\Cdrom0.
+  X_STATUS LaunchDiscPackage(const std::filesystem::path& path,
+                             std::string_view package_path);
+
   X_STATUS LaunchDefaultModule(const std::filesystem::path& path);
 
   enum class InstallState : uint8_t {
@@ -356,11 +363,13 @@ class Emulator {
   // (XamLoaderLaunchTitle). The host app decides how: on macOS it spawns a
   // fresh process with the loader data on its command line. Parameters: host
   // path of the media to boot, guest launch module (empty = default), launch
-  // flags, launch data bytes. Called from a non-guest thread; returns only on
-  // failure (a successful relaunch ends this process).
-  using LaunchNewTitleCallback =
-      std::function<void(const std::string&, const std::string&, uint32_t,
-                         const std::vector<uint8_t>&)>;
+  // flags, launch data bytes, and the path of a content package inside the
+  // host disc image to boot the module from (empty = none). Called from a
+  // non-guest thread; returns only on failure (a successful relaunch ends
+  // this process).
+  using LaunchNewTitleCallback = std::function<void(
+      const std::string&, const std::string&, uint32_t,
+      const std::vector<uint8_t>&, const std::string&)>;
   const LaunchNewTitleCallback& on_launch_new_title() const {
     return on_launch_new_title_;
   }
@@ -373,7 +382,20 @@ class Emulator {
   void LogGuestThreadStates(std::string_view reason);
   void DumpGuestMemoryOnce();
 
+  // Slow-disk throughput monitoring for the launched game's storage device.
+  bool is_slow_disk_monitor_active() const {
+    return slow_disk_monitor_enabled_.load(std::memory_order_relaxed) &&
+           !slow_disk_monitor_.is_triggered();
+  }
+  void RecordDiskRead(const vfs::Device* device, size_t bytes_read,
+                      uint64_t start_ns, uint64_t end_ns);
+
+  // Fires at most once per title launch when sustained game-media read speed
+  // drops below the slow-disk threshold: (measured MiB/s, storage location).
+  xe::Delegate<double, const std::string&> on_slow_disk;
+
  private:
+  void ResetSlowDiskMonitor();
   enum : uint64_t { EmulatorFlagDisclaimerAcknowledged = 1ULL << 0 };
   static uint64_t GetPersistentEmulatorFlags();
   static void SetPersistentEmulatorFlags(uint64_t new_flags);
@@ -439,6 +461,10 @@ class Emulator {
   threading::Fence restore_fence_;  // Fired on restore finish.
 
   LaunchNewTitleCallback on_launch_new_title_;
+
+  std::string game_mount_path_;
+  std::atomic<bool> slow_disk_monitor_enabled_{false};
+  vfs::SlowDiskMonitor slow_disk_monitor_;
 };
 
 }  // namespace xe

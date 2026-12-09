@@ -85,6 +85,11 @@
 
 DECLARE_bool(debug);
 
+namespace {
+// When this process started, for the title relaunch loop guard.
+const auto kProcessStartTime = std::chrono::steady_clock::now();
+}  // namespace
+
 DECLARE_string(hid);
 
 DECLARE_bool(guide_button);
@@ -152,7 +157,7 @@ DEFINE_string(
     "(39).",
     "Display");
 DEFINE_string(
-    postprocess_scaling_and_sharpening, "",
+    postprocess_scaling_and_sharpening, "metalfx",
     "Post-processing effect to use for resampling and/or sharpening of the "
     "final display output.\n"
     "Use: [bilinear, cas, fsr, metalfx]\n"
@@ -171,6 +176,7 @@ DEFINE_string(
     "  Use Apple MetalFX spatial upscaling, in one pass at any factor (Metal "
     "renderer only; bilinear elsewhere).",
     "Display");
+UPDATE_from_string(postprocess_scaling_and_sharpening, 2026, 12, 6, 18, "");
 DEFINE_double(
     postprocess_ffx_cas_additional_sharpness,
     xe::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessDefault,
@@ -811,12 +817,22 @@ bool EmulatorWindow::Initialize() {
   // is parked and dies with the title.
   emulator_->set_on_launch_new_title(
       [this](const std::string& host_path, const std::string& launch_module,
-             uint32_t launch_flags, const std::vector<uint8_t>& launch_data) {
+             uint32_t launch_flags, const std::vector<uint8_t>& launch_data,
+             const std::string& launch_package) {
         // A title that re-requests itself every boot would spawn forever;
-        // after a few hops fall back to the "restart Xenia" message.
+        // after a few hops fall back to the "restart Xenia" message. Only
+        // relaunches asked for soon after start-up count: a process that ran
+        // for a minute first is a real hand-off and starts a new count (the
+        // Family Games kiosk and its demos launch each other each time a
+        // demo starts or ends).
         constexpr int kMaxTitleRelaunchHops = 4;
+        constexpr auto kRelaunchLoopWindow = std::chrono::seconds(60);
         const char* hops_str = std::getenv("XENIA_TITLE_RELAUNCH_HOPS");
         int hops = hops_str ? std::atoi(hops_str) : 0;
+        if (std::chrono::steady_clock::now() - kProcessStartTime >
+            kRelaunchLoopWindow) {
+          hops = 0;
+        }
         if (hops >= kMaxTitleRelaunchHops) {
           XELOGE(
               "Title relaunch: {} hops already; not spawning again for '{}'",
@@ -836,6 +852,9 @@ bool EmulatorWindow::Initialize() {
         extra_args.push_back("--log_append=true");
         if (!launch_module.empty()) {
           extra_args.push_back("--relaunch_module=" + launch_module);
+        }
+        if (!launch_package.empty()) {
+          extra_args.push_back("--relaunch_package=" + launch_package);
         }
         if (launch_flags) {
           extra_args.push_back(fmt::format("--launch_flags={}", launch_flags));
@@ -1869,9 +1888,7 @@ void EmulatorWindow::ExtractZarchive() {
       if (result != X_STATUS_SUCCESS) {
         std::error_code ec;
 
-        if (!std::filesystem::is_empty(abs_extract_dir)) {
-          std::filesystem::remove(abs_extract_dir, ec);
-        }
+        std::filesystem::remove(abs_extract_dir, ec);
 
         summary += fmt::format("\nFailed: {}", zarchive_file_path);
 
@@ -2433,6 +2450,27 @@ void EmulatorWindow::SetInitializingShaderStorage(bool initializing) {
   UpdateTitle();
 }
 
+void EmulatorWindow::ShowSlowDiskNotification(
+    double mb_per_sec, const std::string& storage_location) {
+  if (!imgui_drawer()) {
+    return;
+  }
+  const std::string description =
+      storage_location.empty()
+          ? fmt::format(
+                "Game storage read speed is slow ({:.1f} MB/s). Slow network "
+                "or external drives can cause long loading times and "
+                "stuttering; consider moving the game to faster local storage.",
+                mb_per_sec)
+          : fmt::format(
+                "Reading game data from {} is slow ({:.1f} MB/s). Slow network "
+                "or external drives can cause long loading times and "
+                "stuttering; consider moving the game to faster local storage.",
+                storage_location, mb_per_sec);
+  new xe::ui::HostNotificationWindow(imgui_drawer(), "Slow Disk Speed Detected",
+                                     description, 0);
+}
+
 // Notes:
 // SDL and XInput both support the guide button
 //
@@ -2978,9 +3016,14 @@ xe::X_STATUS EmulatorWindow::RunTitle(
   // is still open or was stopped (last_media_path_ remembers it): after a
   // Stop the closed title's leftovers are all still here - its guest threads,
   // host workers calling into its unloaded code, the GPU command thread
-  // possibly inside one of its waits.
-  const bool booted_a_title =
-      emulator_->is_title_open() || !last_media_path_.empty();
+  // possibly inside one of its waits. Also re-exec if the user changed a
+  // startup-only setting (such as draw_resolution_scale_x/y) in Preferences
+  // before starting the first title of this process.
+  const bool settings_need_relaunch =
+      blades_model_ && blades_model_->HasRestartRequiredSettingChanges();
+  const bool booted_a_title = emulator_->is_title_open() ||
+                              !last_media_path_.empty() ||
+                              settings_need_relaunch;
 #else
   const bool booted_a_title = emulator_->is_title_open();
 #endif  // XE_PLATFORM_MAC

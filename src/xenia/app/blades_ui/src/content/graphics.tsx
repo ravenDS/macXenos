@@ -47,7 +47,7 @@ const UPSCALER_LABELS: Record<string, Option> = {
   bilinear: { value: "bilinear", get label() { return t("graphics.bilinear"); }, get short() { return t("graphics.bilinear"); } },
   cas: { value: "cas", label: "AMD CAS", short: "CAS" },
   fsr: { value: "fsr", label: "AMD FSR 1.0", short: "FSR" },
-  metalfx: { value: "metalfx", label: "Apple MetalFX", short: "MetalFX" }
+  metalfx: { value: "metalfx", label: "Apple MetalFX", short: "MetalFX", recommended: true }
 };
 
 const ANISOTROPY: Option[] = [
@@ -74,7 +74,10 @@ const WINDOW_SIZING: Option[] = [
 
 export function graphics(state: NativeState): BladeDef {
   const upscalerValue = String(state.cvars.postprocess_scaling_and_sharpening?.value ?? "");
-  const upscaler = upscalerValue === "" ? "bilinear" : upscalerValue;
+  const upscaler =
+    upscalerValue === "" || (upscalerValue === "metalfx" && !state.upscalers.includes("metalfx"))
+      ? "bilinear"
+      : upscalerValue;
   const antialiasingValue = String(state.cvars.postprocess_antialiasing?.value ?? "");
   const antialiasing =
     antialiasingValue === "fxaa" || antialiasingValue === "fxaa_extreme" ? antialiasingValue : "none";
@@ -203,9 +206,9 @@ export function graphics(state: NativeState): BladeDef {
               setCvar("draw_resolution_scale_y", value);
             }}
           />
+          <NextLaunchNote names={["draw_resolution_scale_x", "draw_resolution_scale_y"]} />
           <Aside>{t("graphics.resolution.cost")}</Aside>
           <Aside>{t("graphics.resolution.outputNote")}</Aside>
-          <NextLaunchNote names={["draw_resolution_scale_x", "draw_resolution_scale_y"]} />
         </>
       )
     },
@@ -343,7 +346,7 @@ export function graphics(state: NativeState): BladeDef {
           <Check name="fullscreen" label={t("graphics.startAppInFullScreen")} />
           <p className="pref-group">{t("graphics.windowSize.heading")}</p>
           <Options name="window_guest_resolution_mode" title={t("graphics.windowSize")} options={WINDOW_SIZING} />
-          <NextLaunchNote names={["window_guest_resolution_mode"]} />
+          <NextLaunchNote names={["fullscreen", "window_guest_resolution_mode"]} />
         </>
       )
     },
@@ -427,7 +430,7 @@ export function graphics(state: NativeState): BladeDef {
         <p>{t("graphics.qos.body")}</p>
         <Options name="guest_thread_qos" title={t("graphics.qos.label")} options={qosPolicies} />
         <Aside>{t("graphics.qos.aside")}</Aside>
-        <NextLaunchNote names={["guest_thread_qos"]} />
+        <NextLaunchNote names={["guest_thread_qos"]} whenChanged />
       </>
     )
   });
@@ -483,7 +486,6 @@ export function graphics(state: NativeState): BladeDef {
             "metal_raster_mark_skip",
             "metal_fsr_half_precision",
             "metal_memexport_raster_mode",
-            "metal_completion_wait_exports",
             "mvk_config_defaults"
           ]}
         />

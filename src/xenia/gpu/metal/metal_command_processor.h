@@ -396,10 +396,14 @@ class MetalCommandProcessor : public CommandProcessor {
   // XE_METAL_PASS_CENSUS=1 (exact-1, default OFF): observational draw-pass
   // census (reduce-metal-draw-pass-traffic task 0.1).
   static bool PassCensusEnabled();
+  // Whether the draw opening the current pass writes every sample of the
+  // attachment `texture` in `slot` (0 depth/stencil, 1 + i colour i) over its
+  // whole texture (XE_METAL_FIRST_DRAW_LOAD_SKIP=0 rolls back).
+  bool FirstDrawOverwritesAttachment(uint32_t slot, void* texture) const;
   // Materialize overwrite skip (XE_METAL_OVERWRITE_SKIP): for a single guest
-  // rectangle, the render target slots (bit 0 depth and stencil, 1 + i colour
-  // i) whose every sample it writes, and the guest pixel rectangle it covers
-  // (the vertex shader runs on the CPU for its 3 vertices).
+  // rectangle / fullscreen primitive, the render target slots (bit 0 depth and
+  // stencil, 1 + i colour i) whose every sample it writes, and the guest pixel
+  // rectangle it covers.
   uint32_t ComputeDrawOverwrite(xenos::PrimitiveType prim_type,
                                 const Shader* vertex_shader,
                                 const Shader* pixel_shader,
@@ -519,6 +523,7 @@ class MetalCommandProcessor : public CommandProcessor {
   void* null_buffer_ = nullptr;            // id<MTLBuffer> stand-in for inactive CBVs
   void* null_texture_ = nullptr;           // id<MTLTexture> 1x1, for unbound samples
   void* null_sampler_ = nullptr;           // id<MTLSamplerState>
+  void* snapshot_fit_prefilter_pso_ = nullptr;  // id<MTLComputePipelineState>
 
   // Real guest samplers: filters/clamps/aniso packed into a key ->
   // sampler-heap slot, created on first use (states retained until shutdown).
@@ -545,6 +550,10 @@ class MetalCommandProcessor : public CommandProcessor {
   // XE_METAL_RECT_VS=1: expand even for titles whose config sets
   // metal_rect_vs_title_off.
   bool rect_vs_env_forced_ = false;
+  // Geometry emulation keeps each object threadgroup's payload of vertices
+  // below the top of the 16 KB payload on Apple GPUs older than Apple9
+  // (metal_geometry_payload_guard; GeometryPayloadGuardVertexSize).
+  bool geometry_payload_guard_ = false;
   // Auto-indexed quad lists become triangle lists through the shared
   // primitive processor instead of MSC geometry emulation: the mesh-shader
   // quad expansion streaks Red Dead's foliage on AMD (RX 6900 XT, 2026-10-10).
@@ -646,6 +655,26 @@ class MetalCommandProcessor : public CommandProcessor {
   uint32_t fetch_plain_mask_ = 0;
   Shader::FetchStaticInfo fetch_static_info_[32] = {};
   uint32_t fetch_plain_known_mask_ = 0;
+  // Per (fetch_constant, is_signed) routing & service classification cache
+  // (XE_METAL_TEX_ROUTE_CACHE=0 rolls back). Invalidated per-slot in
+  // WriteRegister / OnRegistersRestoredRaw and bulk-invalidated whenever
+  // texture_cache_->registry_epoch() advances. Avoids repeated
+  // SharedRouteEligible + ClassifyFetchService + PrepareSnapshotFit hash
+  // lookups across the three per-binding loops inside IssueDraw.
+  struct FetchRouteCacheEntry {
+    uint8_t servable : 1;
+    uint8_t shared_eligible : 1;
+    uint8_t corridor_required : 1;
+    uint8_t skip_any : 1;
+    uint8_t route_service_ok : 1;
+    uint8_t snapshot_at_scale : 1;
+    uint8_t needs_snapshot_fit : 1;
+    uint8_t pad : 1;
+    uint8_t service;
+  };
+  FetchRouteCacheEntry fetch_route_cache_[64] = {};
+  uint64_t fetch_route_valid_mask_ = 0;
+  uint64_t fetch_route_epoch_ = ~uint64_t(0);
   // Per pixel shader (ucode hash): the fetch constants its bindings sample.
   std::unordered_map<uint64_t, uint32_t> pixel_shader_fetch_masks_;
   void WriteRegister(uint32_t index, uint32_t value) override;
@@ -801,6 +830,12 @@ class MetalCommandProcessor : public CommandProcessor {
   // attachment-less pass (renderTargetWidth/Height = 1) instead of requiring
   // bound render targets.
   bool memexport_pass_ = false;
+  // First-draw load skip (XE_METAL_FIRST_DRAW_LOAD_SKIP=0 rolls back): the
+  // overwrite slots and guest pixel rectangle of the draw that is about to
+  // open a pass (ComputeDrawOverwrite), set by IssueDraw around
+  // BeginFrameEncoder only.
+  uint32_t pass_first_draw_overwrite_slots_ = 0;
+  float pass_first_draw_overwrite_rect_[4] = {};
   // Set while encoding a pixel-shader memexport draw that binds no render
   // target: BeginFrameEncoder attaches only a scratch depth of
   // pixel_export_extent_ (guest scissor, power-of-two bucketed).
@@ -1075,7 +1110,13 @@ class MetalCommandProcessor : public CommandProcessor {
   void PumpCompletedActions();
   void DumpBoundColorRtDiagnostic(const Shader* pixel_shader);
   void ServiceLazyCommitRequest();
-  void OnIdlePoll() override { ServiceLazyCommitRequest(); }
+  void OnIdlePoll() override {
+    ServiceLazyCommitRequest();
+    ServiceLazyRearm();
+  }
+  // Re-arms lazily published pages whose watch a stale read fault cleared
+  // after the commit that would have re-armed them (see the definition).
+  void ServiceLazyRearm();
   void OnWaitRegMemStalled() override;
   uint64_t WaitRegMemStallUs() const override;
 
@@ -1365,6 +1406,7 @@ class MetalCommandProcessor : public CommandProcessor {
   // Per-draw consumer requests, kept across draws so their range vectors
   // keep their capacity (IssueDraw).
   metal::ConsumerRequest vertex_request_scratch_;
+  metal::ConsumerRequest index_request_scratch_;
   metal::ConsumerRequest texture_request_scratch_;
   // Texture-dependency memo (XE_METAL_TEX_DEP_MEMO): draws whose shader pair
   // and bound fetch words were already found to have NO dependency on any
@@ -1700,6 +1742,7 @@ class MetalCommandProcessor : public CommandProcessor {
            residency_commits_ = 0;
   void InitializeResidencySet(void* device_ptr, void* queue_ptr);
   void ShutdownResidencySet(void* queue_ptr);
+  void FlushResidencySet();
   // Once per swap: drop members no longer reachable (cache, parked, resolved
   // targets, shared-route views, retired-in-flight). Texture views released
   // outside the legacy drain (the shared route's binding views) would

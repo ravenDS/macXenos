@@ -93,6 +93,18 @@ DECLARE_bool(honor_package_licenses);
 DECLARE_int32(console_type);
 
 DEFINE_bool(mount_cache, true, "Enable cache mount", "Storage");
+DEFINE_bool(
+    warn_slow_disk, true,
+    "Show a warning notification if game storage read speeds are low.",
+    "Storage");
+
+// Set by a title-to-title relaunch (XamLoaderLaunchTitle of a module in a
+// package the title opened from its disc with XamContentOpenFile). Internal;
+// not persisted.
+DEFINE_transient_string(relaunch_package, "",
+                        "Path inside the disc image of the content package "
+                        "to boot the relaunch module from.",
+                        "General");
 
 DEFINE_transient_path(
     disc_swap_path, "",
@@ -414,6 +426,9 @@ X_STATUS Emulator::TerminateTitle() {
   }
 
   kernel_state_->TerminateTitle();
+  if (audio_media_player_) {
+    audio_media_player_->ResetForTitleTermination();
+  }
   // The title can no longer stop a rumble it started.
   if (input_system_) {
     auto input_lock = input_system_->lock();
@@ -422,9 +437,58 @@ X_STATUS Emulator::TerminateTitle() {
   title_id_ = std::nullopt;
   title_name_ = "";
   title_version_ = "";
+  game_mount_path_.clear();
+  ResetSlowDiskMonitor();
   kernel_state_->title_license_mask_ = 0;
   on_terminate();
   return X_STATUS_SUCCESS;
+}
+
+void Emulator::ResetSlowDiskMonitor() {
+  vfs::SlowDiskMonitorConfig config;
+  if (const char* env = std::getenv("XE_SLOW_DISK_THRESHOLD_MBPS");
+      env && *env) {
+    char* end = nullptr;
+    const double val = std::strtod(env, &end);
+    if (end != env && val > 0.0) {
+      config.threshold_mb_per_sec = val;
+    }
+  }
+  if (const char* env = std::getenv("XE_SLOW_DISK_MIN_SECONDS"); env && *env) {
+    char* end = nullptr;
+    const double val = std::strtod(env, &end);
+    if (end != env && val > 0.0) {
+      config.min_active_seconds = val;
+      config.stalled_window_seconds = std::max(val, 0.05);
+      config.min_window_bytes = 32ULL * 1024;
+    }
+  }
+  slow_disk_monitor_.Reset(config);
+  slow_disk_monitor_enabled_.store(cvars::warn_slow_disk,
+                                   std::memory_order_release);
+}
+
+void Emulator::RecordDiskRead(const vfs::Device* device, size_t bytes_read,
+                              uint64_t start_ns, uint64_t end_ns) {
+  if (!is_slow_disk_monitor_active() || !device || game_mount_path_.empty() ||
+      device->mount_path() != game_mount_path_) {
+    return;
+  }
+  const auto report =
+      slow_disk_monitor_.RecordRead(bytes_read, start_ns, end_ns);
+  if (!report) {
+    return;
+  }
+  const std::string location = vfs::FormatStorageLocation(launch_path_);
+  XELOGW(
+      "SlowDisk: game storage ({}) read speed is {:.1f} MB/s ({:.1f} MiB in "
+      "{:.1f}s) -- slow network or external drives can cause long loading "
+      "times and stuttering",
+      location.empty() ? xe::path_to_utf8(launch_path_) : location,
+      report->mb_per_sec,
+      static_cast<double>(report->total_bytes) / (1024.0 * 1024.0),
+      report->active_seconds);
+  on_slow_disk(report->mb_per_sec, location);
 }
 
 const std::unique_ptr<vfs::Device> Emulator::CreateVfsDevice(
@@ -513,6 +577,7 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
     XELOGE("Unable to register the input file to {}.", mount_path);
     return X_STATUS_NO_SUCH_FILE;
   }
+  game_mount_path_ = std::string(mount_path);
 
   file_system_->UnregisterSymbolicLink(kDefaultPartitionSymbolicLink);
   file_system_->UnregisterSymbolicLink(kDefaultGameSymbolicLink);
@@ -602,6 +667,8 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
 X_STATUS Emulator::LaunchPath(const std::filesystem::path& path) {
   X_STATUS mount_result = X_STATUS_SUCCESS;
   launch_path_ = path;
+  game_mount_path_.clear();
+  ResetSlowDiskMonitor();
   kernel_state_->title_license_mask_ = 0;
 
   switch (GetFileSignature(path)) {
@@ -635,11 +702,23 @@ X_STATUS Emulator::LaunchPath(const std::filesystem::path& path) {
     } break;
     case FileSignatureType::XISO: {
       mount_result = MountPath(path, "\\Device\\Cdrom0");
-      return mount_result ? mount_result : LaunchDiscImage(path);
+      if (mount_result) {
+        return mount_result;
+      }
+      if (!cvars::relaunch_package.empty()) {
+        return LaunchDiscPackage(path, cvars::relaunch_package);
+      }
+      return LaunchDiscImage(path);
     } break;
     case FileSignatureType::ZAR: {
       mount_result = MountPath(path, "\\Device\\Cdrom0");
-      return mount_result ? mount_result : LaunchDiscArchive(path);
+      if (mount_result) {
+        return mount_result;
+      }
+      if (!cvars::relaunch_package.empty()) {
+        return LaunchDiscPackage(path, cvars::relaunch_package);
+      }
+      return LaunchDiscArchive(path);
     } break;
     case FileSignatureType::EXE:
     case FileSignatureType::Unknown:
@@ -725,6 +804,45 @@ X_STATUS Emulator::LaunchStfsContainer(const std::filesystem::path& path) {
   }
   kernel_state_->deployment_type_ = XDeploymentType::kDownload;
   return result;
+}
+
+X_STATUS Emulator::LaunchDiscPackage(const std::filesystem::path& path,
+                                     std::string_view package_path) {
+  // The way xenia-edge f0d1be636 boots a package inside a disc image: mount
+  // the package from the disc and point game: and d: at it, so nothing has to
+  // be copied out first.
+  constexpr std::string_view kPackageMountPath = "\\Device\\Package_0";
+  vfs::Entry* entry = file_system_->ResolvePath(
+      fmt::format("\\Device\\Cdrom0\\{}", package_path));
+  if (!entry) {
+    XELOGE("LaunchDiscPackage: {} is not on the disc", package_path);
+    return X_STATUS_NO_SUCH_FILE;
+  }
+  auto device = vfs::XContentContainerDevice::CreateContentDevice(
+      kPackageMountPath, entry);
+  if (!device || !device->Initialize()) {
+    XELOGE("LaunchDiscPackage: cannot mount {}", package_path);
+    return X_STATUS_NO_SUCH_FILE;
+  }
+  if (cvars::honor_package_licenses) {
+    kernel_state_->title_license_mask_ =
+        device->GetContainerHeader()
+            ->content_header.unrestricted_license_bits();
+    XELOGI("Title package license mask: {:08X}",
+           kernel_state_->title_license_mask_);
+  }
+  if (!file_system_->RegisterDevice(std::move(device))) {
+    return X_STATUS_NO_SUCH_FILE;
+  }
+  game_mount_path_ = std::string(kPackageMountPath);
+  file_system_->UnregisterSymbolicLink(kDefaultPartitionSymbolicLink);
+  file_system_->UnregisterSymbolicLink(kDefaultGameSymbolicLink);
+  file_system_->RegisterSymbolicLink(kDefaultGameSymbolicLink,
+                                     kPackageMountPath);
+  file_system_->RegisterSymbolicLink(kDefaultPartitionSymbolicLink,
+                                     kPackageMountPath);
+  XELOGI("LaunchDiscPackage: booting from {}", entry->absolute_path());
+  return LaunchStfsContainer(path);
 }
 
 X_STATUS Emulator::LaunchDefaultModule(const std::filesystem::path& path) {
@@ -1244,6 +1362,9 @@ void Emulator::Pause() {
   // Don't hold the lock on this (so any waits follow through)
   graphics_system_->Pause();
   audio_system_->Pause();
+  if (kernel_state_ && kernel_state_->mic_manager()) {
+    kernel_state_->mic_manager()->Pause();
+  }
 
   auto lock = global_critical_region::AcquireDirect();
   auto threads =
@@ -1275,6 +1396,9 @@ void Emulator::Resume() {
 
   graphics_system_->Resume();
   audio_system_->Resume();
+  if (kernel_state_ && kernel_state_->mic_manager()) {
+    kernel_state_->mic_manager()->Resume();
+  }
 
   auto threads =
       kernel_state()->object_table()->GetObjectsByType<kernel::XThread>(
@@ -2177,7 +2301,6 @@ std::string Emulator::FindLaunchModule() {
     std::string symbolic_link_path;
     if (kernel_state_->file_system()->FindSymbolicLink(kDefaultGameSymbolicLink,
                                                        symbolic_link_path)) {
-      std::filesystem::path file_path = symbolic_link_path;
       // Remove previous symbolic links.
       // Some titles can provide root within specific directory.
       kernel_state_->file_system()->UnregisterSymbolicLink(
@@ -2185,15 +2308,27 @@ std::string Emulator::FindLaunchModule() {
       kernel_state_->file_system()->UnregisterSymbolicLink(
           kDefaultGameSymbolicLink);
 
-      file_path /= std::filesystem::path(xam->loader_data().launch_path);
+      // Guest paths, so split on the guest separator. std::filesystem::path
+      // only splits on '\' on Windows: on macOS "HMSA\default.xex" was one
+      // file name, so GAME: and D: stayed at the disc root instead of the
+      // launched module's folder. Hitman HD Trilogy's launcher relaunches
+      // into HMSA\default.xex / HMC\default.xex, which then found none of
+      // their files (game:\main.ini) and sat on a black screen.
+      const std::string module_path =
+          xe::utf8::fix_guest_path_separators(xe::utf8::join_guest_paths(
+              symbolic_link_path, xam->loader_data().launch_path));
+      const std::string module_dir =
+          xe::utf8::find_base_guest_path(module_path);
 
       kernel_state_->file_system()->RegisterSymbolicLink(
-          kDefaultPartitionSymbolicLink,
-          xe::path_to_utf8(file_path.parent_path()));
+          kDefaultPartitionSymbolicLink, module_dir);
       kernel_state_->file_system()->RegisterSymbolicLink(
-          kDefaultGameSymbolicLink, xe::path_to_utf8(file_path.parent_path()));
+          kDefaultGameSymbolicLink, module_dir);
+      XELOGI("Launch module {}: {} and {} => {}", module_path,
+             kDefaultGameSymbolicLink, kDefaultPartitionSymbolicLink,
+             module_dir);
 
-      return xe::path_to_utf8(file_path);
+      return module_path;
     }
   }
 

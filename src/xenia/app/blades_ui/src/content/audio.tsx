@@ -70,8 +70,134 @@ const DECODERS: Option[] = [
   { value: "fake", get label() { return t("audio.silent"); }, get short() { return t("audio.silent"); } }
 ];
 
+function OutputDeviceStatus({ current, state }: { current: string; state: NativeState }) {
+  const lower = current.toLowerCase();
+  if (lower === "" || lower === "default") {
+    const def = state.audioOutputs.find((d) => d.isDefault) ?? state.audioOutputs[0];
+    if (def) {
+      return <Aside>{t("audio.microphone.autoDetected", { name: def.name })}</Aside>;
+    }
+    return null;
+  }
+  const present = state.audioOutputs.some((d) => d.name.toLowerCase() === lower);
+  if (!present) {
+    return <Aside>{t("audio.output.disconnected")}</Aside>;
+  }
+  return null;
+}
+
+function MicrophoneStatus({ current, state }: { current: string; state: NativeState }) {
+  const lower = current.toLowerCase();
+  if (lower === "none" || lower === "off") return null;
+  if (lower === "" || lower === "auto") {
+    const usb = state.audioInputs.find((d) => d.isUsbMic);
+    if (usb) {
+      return <Aside>{t("audio.microphone.autoDetected", { name: usb.name })}</Aside>;
+    }
+    return <Aside>{t("audio.microphone.autoNone")}</Aside>;
+  }
+  if (lower === "default") {
+    const def = state.audioInputs.find((d) => d.isDefault) ?? state.audioInputs[0];
+    if (def) {
+      return <Aside>{t("audio.microphone.autoDetected", { name: def.name })}</Aside>;
+    }
+    return <Aside>{t("audio.microphone.disconnected")}</Aside>;
+  }
+  const present = state.audioInputs.some((d) => d.name.toLowerCase() === lower);
+  if (!present) {
+    return <Aside>{t("audio.microphone.disconnected")}</Aside>;
+  }
+  return null;
+}
+
 export function audio(state: NativeState): BladeDef {
   const output = String(state.cvars.apu?.value ?? "any") === "nop" ? "nop" : "sdl";
+  const outputDevRaw = String(state.cvars.audio_output_device?.value ?? "default");
+  const outputDevLower = outputDevRaw.toLowerCase();
+  const outputDevCurrent =
+    outputDevLower === "" || outputDevLower === "default" ? "default" : outputDevRaw;
+  const outputDevOptions: Option[] = [
+    { value: "default", label: t("audio.microphone.default"), short: t("audio.microphone.default"), recommended: true },
+    ...state.audioOutputs.map((d) => ({ value: d.name, label: d.name, short: d.name }))
+  ];
+  if (
+    outputDevCurrent !== "default" &&
+    !state.audioOutputs.some((d) => d.name === outputDevCurrent)
+  ) {
+    outputDevOptions.push({ value: outputDevCurrent, label: outputDevCurrent, short: outputDevCurrent });
+  }
+  const defaultOutputDev = state.audioOutputs.find((d) => d.isDefault) ?? state.audioOutputs[0];
+  const outputRowValue =
+    output === "nop"
+      ? t("home.gameFolders.none")
+      : outputDevCurrent === "default"
+        ? (defaultOutputDev?.name ?? t("audio.yourMac"))
+        : outputDevCurrent;
+
+  const micRaw = String(state.cvars.mic_input_device?.value ?? "auto");
+  const micLower = micRaw.toLowerCase();
+  const micCurrent =
+    micLower === "" || micLower === "auto"
+      ? "auto"
+      : micLower === "none" || micLower === "off"
+        ? "none"
+        : micLower === "default"
+          ? "default"
+          : micRaw;
+  const micOptions: Option[] = [
+    { value: "auto", label: t("controller.automatic"), short: t("controller.automatic"), recommended: true },
+    { value: "default", label: t("audio.microphone.default"), short: t("audio.microphone.default") },
+    { value: "none", label: t("common.off"), short: t("common.off") },
+    ...state.audioInputs.map((d) => ({ value: d.name, label: d.name, short: d.name }))
+  ];
+  if (
+    micCurrent !== "auto" &&
+    micCurrent !== "default" &&
+    micCurrent !== "none" &&
+    !state.audioInputs.some((d) => d.name === micCurrent)
+  ) {
+    micOptions.push({ value: micCurrent, label: micCurrent, short: micCurrent });
+  }
+  const detectedUsbMic = state.audioInputs.find((d) => d.isUsbMic);
+  const defaultInputMic = state.audioInputs.find((d) => d.isDefault) ?? state.audioInputs[0];
+  const activeMicDevice =
+    micCurrent === "none"
+      ? undefined
+      : micCurrent === "auto"
+        ? detectedUsbMic
+        : micCurrent === "default"
+          ? defaultInputMic
+          : state.audioInputs.find((d) => d.name.toLowerCase() === micLower);
+  const micChannels = Math.min(activeMicDevice?.channels ?? 1, 8);
+  const micChannelRaw = Number(state.cvars.mic_input_channel?.value ?? 1);
+  const micChannelCurrent =
+    Number.isFinite(micChannelRaw) && micChannelRaw >= 0 && micChannelRaw <= micChannels
+      ? Math.trunc(micChannelRaw)
+      : 1;
+  const micChannelOptions: Option[] = [];
+  if (micChannels > 1) {
+    for (let ch = 1; ch <= micChannels; ch++) {
+      micChannelOptions.push({
+        value: ch,
+        label: t("audio.microphone.channelNumber", { number: ch }),
+        short: t("audio.microphone.channelNumber", { number: ch }),
+        recommended: ch === 1
+      });
+    }
+    micChannelOptions.push({
+      value: 0,
+      label: t("audio.microphone.channelMix"),
+      short: t("audio.microphone.channelMix")
+    });
+  }
+  const micRowValue =
+    micCurrent === "none"
+      ? t("common.off")
+      : micCurrent === "auto"
+        ? (detectedUsbMic?.name ?? t("controller.automatic"))
+        : micCurrent === "default"
+          ? (defaultInputMic?.name ?? t("audio.microphone.default"))
+          : micCurrent;
   return {
     id: "audio",
     label: t("audio.tab"),
@@ -115,13 +241,56 @@ export function audio(state: NativeState): BladeDef {
         id: "output",
         label: t("audio.output"),
         glyph: "plug",
-        value: <Value name="apu" options={OUTPUTS} current={output} />,
+        value: outputRowValue,
         heading: t("audio.output"),
         detail: (
           <>
             <p>{t("audio.output.detail")}</p>
             <Options name="apu" title={t("audio.output")} options={OUTPUTS} current={output} />
-            <NextLaunchNote names={["apu"]} />
+            {output !== "nop" ? (
+              <>
+                <p className="pref-group">{t("audio.output.device")}</p>
+                <Options
+                  name="audio_output_device"
+                  title={t("audio.output.device")}
+                  options={outputDevOptions}
+                  current={outputDevCurrent}
+                />
+                <OutputDeviceStatus current={outputDevCurrent} state={state} />
+              </>
+            ) : null}
+            <NextLaunchNote names={["apu", "audio_output_device"]} />
+          </>
+        )
+      },
+      {
+        id: "microphone",
+        label: t("audio.microphone"),
+        glyph: "mic",
+        value: micRowValue,
+        heading: t("audio.microphone"),
+        detail: (
+          <>
+            <p>{t("audio.microphone.detail")}</p>
+            <Options
+              name="mic_input_device"
+              title={t("audio.microphone")}
+              options={micOptions}
+              current={micCurrent}
+            />
+            <NextLaunchNote names={["mic_input_device"]} />
+            {micChannels > 1 ? (
+              <>
+                <p className="pref-group">{t("audio.microphone.channel")}</p>
+                <Options
+                  name="mic_input_channel"
+                  title={t("audio.microphone.channel")}
+                  options={micChannelOptions}
+                  current={micChannelCurrent}
+                />
+              </>
+            ) : null}
+            <MicrophoneStatus current={micCurrent} state={state} />
           </>
         )
       },

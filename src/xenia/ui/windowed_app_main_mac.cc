@@ -51,8 +51,9 @@ bool RelaunchWithTarget(const std::string& target_path,
   // hop's launch data) and window placement, then append the new --target
   // and the extra args last so they win.
   static const char* const kPerLaunchFlags[] = {
-      "--target",      "--relaunch_module", "--launch_flags",
-      "--launch_data", "--log_append",      "--relaunch_window",
+      "--target",          "--relaunch_module", "--relaunch_package",
+      "--launch_flags",    "--launch_data",     "--log_append",
+      "--relaunch_window",
   };
   std::vector<char*> new_argv;
   new_argv.push_back(g_saved_argv[0]);

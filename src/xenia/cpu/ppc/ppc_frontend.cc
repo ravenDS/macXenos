@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -148,6 +149,81 @@ static bool GuestProbeIsRare(uint32_t pc) {
 void GuestProbe(PPCContext* ppc_context, void* arg0, void* arg1) {
   if (g_guest_probes_frozen.load(std::memory_order_relaxed)) {
     return;
+  }
+  // XE_GUEST_PROBE_LOG_PCS (diagnostic): hits at these addresses (which must
+  // also be in --guest_probe_pcs) are logged at once, with r3/r4/r11/r30/r31
+  // and the guest return chain, so they interleave with other log lines.
+  static const std::vector<uint32_t> s_log_pcs = [] {
+    std::vector<uint32_t> list;
+    const char* value = std::getenv("XE_GUEST_PROBE_LOG_PCS");
+    while (value && *value) {
+      char* end = nullptr;
+      list.push_back(uint32_t(std::strtoul(value, &end, 16)));
+      if (!end || end == value) {
+        break;
+      }
+      value = *end == ',' ? end + 1 : end;
+    }
+    return list;
+  }();
+  if (!s_log_pcs.empty() &&
+      std::find(s_log_pcs.begin(), s_log_pcs.end(),
+                uint32_t(ppc_context->scratch)) != s_log_pcs.end()) {
+    std::string chain;
+    uint32_t sp = uint32_t(ppc_context->r[1]);
+    for (int i = 0; i < 10; ++i) {
+      if (sp < 0x40000000u || sp >= 0x80000000u || (sp & 3)) {
+        break;
+      }
+      const uint32_t back = xe::load_and_swap<uint32_t>(
+          ppc_context->TranslateVirtual(sp));
+      if (back <= sp || (back & 3)) {
+        break;
+      }
+      chain += fmt::format(" {:08X}", xe::load_and_swap<uint32_t>(
+                                          ppc_context->TranslateVirtual(back - 8)));
+      sp = back;
+    }
+    // XE_GUEST_PROBE_LOG_STRINGS=1: also r5-r10, and the text of any of
+    // r3-r10 that points at a printable C string (a title's disabled debug
+    // log: probe its logger and read the format string and arguments).
+    static const bool s_log_strings =
+        std::getenv("XE_GUEST_PROBE_LOG_STRINGS") != nullptr;
+    std::string strings;
+    if (s_log_strings) {
+      strings = fmt::format(
+          " r5={:08X} r6={:08X} r7={:08X} r8={:08X} r9={:08X} r10={:08X}",
+          uint32_t(ppc_context->r[5]), uint32_t(ppc_context->r[6]),
+          uint32_t(ppc_context->r[7]), uint32_t(ppc_context->r[8]),
+          uint32_t(ppc_context->r[9]), uint32_t(ppc_context->r[10]));
+      for (int reg = 3; reg <= 10; ++reg) {
+        const uint32_t ptr = uint32_t(ppc_context->r[reg]);
+        if (ptr < 0x40000000u || ptr >= 0x90000000u) {
+          continue;
+        }
+        const char* text = reinterpret_cast<const char*>(
+            ppc_context->TranslateVirtual(ptr));
+        std::string value;
+        size_t i = 0;
+        for (; i < 160 && text[i]; ++i) {
+          const unsigned char c = static_cast<unsigned char>(text[i]);
+          if (c < 0x20 || c > 0x7E) {
+            break;
+          }
+          value += char(c);
+        }
+        if (value.size() >= 2 && (i == 160 || !text[i])) {
+          strings += fmt::format(" r{}=\"{}\"", reg, value);
+        }
+      }
+    }
+    XELOGI("GuestProbeLog pc={:08X} t={:X} lr={:08X} r3={:08X} r4={:08X} "
+           "r11={:08X} r30={:08X} r31={:08X} chain{}{}",
+           uint32_t(ppc_context->scratch), ppc_context->thread_id,
+           uint32_t(ppc_context->lr), uint32_t(ppc_context->r[3]),
+           uint32_t(ppc_context->r[4]), uint32_t(ppc_context->r[11]),
+           uint32_t(ppc_context->r[30]), uint32_t(ppc_context->r[31]), chain,
+           strings);
   }
   const bool rare = GuestProbeIsRare(uint32_t(ppc_context->scratch));
   if (!rare && !GuestProbeR31InRange(uint32_t(ppc_context->r[31]))) {

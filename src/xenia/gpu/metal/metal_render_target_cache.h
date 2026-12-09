@@ -32,6 +32,7 @@ class TraceWriter;
 namespace metal {
 
 class MetalCommandProcessor;
+class MetalEncodeStream;
 
 // Metal implementation of the shared copy-based EDRAM ownership model. The
 // base class owns the EDRAM 80x16-tile ownership ranges and computes the
@@ -158,17 +159,62 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   // does not bind it.
   static bool ClearLoadEnabled();
   bool HasPendingClearLoad(uint32_t color_index) const;
+  bool HasPendingDepthClearLoad() const;
+  // True when any slot has a pending clear load OR in-pass materialize that
+  // requires opening a fresh render pass (BeginFrameEncoder must not reuse an
+  // existing encoder).
+  bool HasAnyPendingPassLoad() const;
+  // True when slot 0 (depth+stencil) has a pending clear load or in-pass
+  // materialize (BeginFrameEncoder binds both depth and stencil planes so it
+  // runs in-pass instead of flushing).
+  bool HasPendingDepthPassLoad() const;
   // The clear colour (RGBA, host attachment units) for colour attachment
-  // `color_index`, or false when no clear load is pending for it.
-  bool TakePendingClearLoad(uint32_t color_index, double clear_color[4]);
+  // `color_index`, or false when no clear load is pending for it. When
+  // `is_overwrite_out` is non-null, receives true if the deferral came from a
+  // provable full-overwrite draw (the pass may open with DontCare instead of
+  // Clear).
+  bool TakePendingClearLoad(uint32_t color_index, double clear_color[4],
+                            bool* is_overwrite_out = nullptr);
   // The depth / stencil clear for the depth attachment (both planes must be
   // bound by the pass), or false when none is pending.
-  bool TakePendingDepthClearLoad(double* clear_depth, uint32_t* clear_stencil);
+  bool TakePendingDepthClearLoad(double* clear_depth, uint32_t* clear_stencil,
+                                 bool* is_overwrite_out = nullptr);
   // Encodes the deferred materializes of every pending slot the pass does not
   // bind: colour slot i unless bit i of `bound_color_mask`, depth unless
   // `depth_bound` (both planes).
   bool FlushPendingClearLoads(const void* command_buffer,
                               uint32_t bound_color_mask, bool depth_bound);
+  // Wave 2 in-pass fragment materialize / direct cross-MSAA transfer hooks
+  // for BeginFrameEncoder:
+  // 1) HasPendingInPassMaterializesToFlush: true if any pending in-pass
+  //    materialize cannot run inside this pass (unbound, size mismatch, or
+  //    source aliases a bound attachment) and must flush out-of-pass first.
+  bool HasPendingInPassMaterializesToFlush(uint32_t bound_color_mask,
+                                           bool depth_both_planes,
+                                           uint32_t pass_width,
+                                           uint32_t pass_height,
+                                           const void* const bound_textures[5]) const;
+  // 2) FlushPendingInPassMaterializesOutside: flushes any pending in-pass
+  //    materialize that cannot run inside this pass.
+  bool FlushPendingInPassMaterializesOutside(
+      const void* command_buffer, uint32_t bound_color_mask,
+      bool depth_both_planes, uint32_t pass_width, uint32_t pass_height,
+      const void* const bound_textures[5]);
+  // 3) PendingInPassMaterializeAllowsDontCare: true when slot (0=depth,
+  //    1..4=color) has a pending in-pass materialize whose full_cover covers
+  //    the entire attachment & pass extent so loadAction may be DontCare.
+  bool PendingInPassMaterializeAllowsDontCare(uint32_t slot,
+                                              uint32_t pass_width,
+                                              uint32_t pass_height) const;
+  // 4) EncodePendingInPassMaterializes: emits Draw 0 (direct host-to-host
+  //    transfer or canonical fragment materialize) inside the newly opened
+  //    render pass via `stream`. Returns true if any draw was emitted.
+  bool EncodePendingInPassMaterializes(MetalEncodeStream& stream,
+                                       uint32_t sample_count,
+                                       const uint64_t color_pixel_formats[4],
+                                       bool has_depth, bool has_stencil,
+                                       uint32_t pass_width,
+                                       uint32_t pass_height);
   // Whether FlushPendingClearLoads with these arguments would encode anything.
   bool HasPendingClearLoadsOutside(uint32_t bound_color_mask,
                                    bool depth_bound) const {
@@ -209,7 +255,11 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   void MarkCurrentRasterTargetsWritten(uint32_t color_write_mask,
                                        bool depth_or_stencil_written,
                                        uint32_t host_y0 = 0,
-                                       uint32_t host_y1 = UINT32_MAX);
+                                       uint32_t host_y1 = UINT32_MAX,
+                                       uint32_t host_x0 = 0,
+                                       bool half_pixel_offset_fill_draw = false,
+                                       bool half_pixel_offset_clears_origin = false,
+                                       bool half_tile_x_hpo_fill = false);
   // Pack census: classifies the materialized tiles this draw touches first
   // (see PackCensus::fate_*). `color_read_mask` has a bit per color slot
   // (1 << rt) whose old content the draw can observe; `full_width` is false
@@ -286,7 +336,18 @@ class MetalRenderTargetCache final : public RenderTargetCache {
       uint64_t dest_pixel_format, uint32_t width, uint32_t height,
       uint32_t dest_y_offset, float exp_bias_scale,
       uint32_t dest_x_offset = 0, uint32_t dest_int_bits = 0,
-      uint32_t depth_pass_direction = 0);
+      uint32_t depth_pass_direction = 0, bool fill_half_pixel_offset = false);
+  // Draw resolution scaling: resolve raw packed D24S8/D24FS8 depth+stencil
+  // words into an RGBA8Unorm snapshot texture at host draw-resolution scale,
+  // reading either the active direct depth+stencil attachment or canonical
+  // EDRAM. Used when a title restores depth+stencil by sampling the resolved
+  // depth buffer as k_8_8_8_8 color (Far Cry 3, GTA IV).
+  bool ResolveCanonicalDepthRawRgba8ToSnapshot(
+      const void* command_buffer, uint32_t base_tiles, uint32_t pitch_tiles,
+      uint32_t msaa_samples, uint32_t format, uint32_t source_x,
+      uint32_t source_y, uint32_t sample_select, void* dest_snapshot,
+      uint32_t width, uint32_t height, uint32_t dest_y_offset,
+      uint32_t dest_x_offset = 0, bool fill_half_pixel_offset = false);
   struct CanonicalScatterDest;
   // Direct colour resolve (reduce-edram-pass-traffic Lever 4, default on;
   // XE_METAL_DIRECT_COLOR_RESOLVE=0 rolls back): between Begin
@@ -394,7 +455,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
       void* dest_snapshot, uint64_t dest_pixel_format, uint32_t dest_y_offset,
       void* destination_buffer, uint32_t width, uint32_t height,
       const CanonicalScatterDest& scatter, uint32_t dest_number = 0,
-      ResolveForward* forward = nullptr);
+      ResolveForward* forward = nullptr, bool fill_half_pixel_offset = false);
   bool ResolveCanonicalDepthFused(
       const void* command_buffer, uint32_t base_tiles, uint32_t pitch_tiles,
       uint32_t msaa_samples, uint32_t format, uint32_t source_x,
@@ -402,7 +463,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
       uint32_t dest_y_offset, uint32_t depth_pass_direction,
       void* destination_buffer, uint32_t width, uint32_t height,
       uint32_t dest_endian, const CanonicalScatterDest& scatter,
-      ResolveForward* forward = nullptr);
+      ResolveForward* forward = nullptr, bool fill_half_pixel_offset = false);
   bool PerformCanonicalResolveClear(
       const void* command_buffer, uint32_t span_base,
       uint32_t row_length_used, uint32_t rows, uint32_t span_pitch,
@@ -448,18 +509,29 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   // snapshots. `base` is the destination's x = 0 base; width is its pitch.
   void* EnsureAssemblySnapshot(uint32_t base, uint32_t width, uint32_t height,
                                uint64_t pixel_format);
+  // Draw resolution scaling: exact-sized RGBA8Unorm companion snapshot holding
+  // raw packed D24S8/D24FS8 words of a depth resolve, isolated from color and
+  // R32Float depth snapshots by kRawDepthSnapshotKeyFlag.
+  void* EnsureRawDepthSnapshot(uint32_t base, uint32_t width, uint32_t height);
   void* GetResolveSnapshot(uint32_t dest_base) const;
   // The snapshot of `pixel_format` that holds `dest_base` a whole number of
   // rows below its own base: the parent a later vertical strip joins. A
   // buffer's address says nothing about what it holds: Grand Theft Auto V
   // cycles three 1280x720 buffers that each take the scene depth (as 384 +
   // 336 row tiles) in one frame and the final colour in another, so a colour
-  // snapshot and a depth snapshot share a base. The first one found was the
-  // answer whatever its format, the depth strip was then refused as a
-  // mismatch, and the depth texture kept its first 384 rows only.
-  // XE_METAL_STRIP_PARENT_FORMAT=0 restores the search without the format.
+  // snapshot and a depth snapshot share a base. It also resolves sub-rectangles
+  // (e.g. the 352x344 cell phone rect at 05CDF000) inside a 1280x720 G-buffer
+  // range whose offset to strip 1 (05CEA000) is an exact multiple of the
+  // smaller snapshot's row pitch (32 rows). Filtering by format, `strip_width`
+  // and `strip_height` fit inside the loop prevents a mismatched snapshot in
+  // unordered-map order from hiding the real parent.
+  // XE_METAL_STRIP_PARENT_FORMAT=0 restores the search without format matching;
+  // XE_METAL_STRIP_PARENT_GEOMETRY=0 restores the search without width/height
+  // matching.
   void* FindContainingSnapshot(uint32_t dest_base, uint64_t pixel_format,
-                               uint32_t* y_offset_out) const;
+                               uint32_t* y_offset_out,
+                               uint32_t strip_width = 0,
+                               uint32_t strip_height = 0) const;
   // A resolve that FindContainingSnapshot did not place, whose destination
   // starts a whole number of rows into a snapshot of the same width and
   // format (at its end, or inside its padding) and runs past its bottom, is
@@ -471,6 +543,13 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   // 720 rows for 1280-wide scenes.
   void NoteSnapshotStripContinuation(uint32_t dest_base, uint32_t width,
                                      uint32_t height, uint64_t pixel_format);
+  // The R32F (depth) snapshot, `pitch` texels wide, that holds a
+  // width x height piece whose base is a 32x32 tile of that 32bpp surface:
+  // returns it and the tile's texel position, or nullptr.
+  void* FindContainingDepthTileSnapshot(uint32_t dest_base, uint32_t pitch,
+                                        uint32_t width, uint32_t height,
+                                        uint32_t* x_out, uint32_t* y_out,
+                                        uint32_t* parent_base_out = nullptr) const;
 
   // Frees textures retired mid-frame (a snapshot that had to grow). They cannot
   // be released at retire time because draws already encoded into the open frame
@@ -724,6 +803,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
       void* old_texture = texture_;
       texture_ = texture;
       texture_height_ = height;
+      RetireStencilView(stencil_view_);
       return old_texture;
     }
     // Optional real MSAA attachment (sample-accurate path, gated). When set,
@@ -740,10 +820,47 @@ class MetalRenderTargetCache final : public RenderTargetCache {
       msaa_texture_ = texture;
       sample_count_ = sample_count;
       msaa_texture_height_ = height;
+      RetireStencilView(msaa_stencil_view_);
       return old_texture;
+    }
+    // Cached MTLPixelFormatX32_Stencil8 view of texture_ (msaa=false) or
+    // msaa_texture_ (msaa=true). Non-owning pointer; retired on grow/destroy.
+    void* EnsureStencilView(bool msaa);
+    // Bit 0: origin column [0, scale.x >> 1) was written with D3D9 half-pixel
+    // offset (kD3DZero) and needs subpixel fill when packed or directly
+    // resolved. Bit 1: same for origin row [0, scale.y >> 1). Bit 2: every
+    // 40-guest-pixel half-tile X boundary [40*scale.x*k, +scale.x>>1) needs
+    // fill (color-aliased depth+stencil strip restores).
+    uint8_t half_pixel_offset_fill_axes() const {
+      return half_pixel_offset_fill_axes_;
+    }
+    void set_half_pixel_offset_fill_axes(uint8_t axes) {
+      half_pixel_offset_fill_axes_ = axes & 7u;
+    }
+    void UpdateHalfPixelOffsetFillAxes(bool covers_x0, bool covers_y0,
+                                       bool d3d_zero_hpo, bool clears_origin,
+                                       bool half_tile_x_fill = false) {
+      if (covers_x0) {
+        if (d3d_zero_hpo) {
+          half_pixel_offset_fill_axes_ |= 1u;
+        } else if (clears_origin) {
+          half_pixel_offset_fill_axes_ &= uint8_t(~(1u | 4u));
+        }
+      }
+      if (covers_y0) {
+        if (d3d_zero_hpo) {
+          half_pixel_offset_fill_axes_ |= 2u;
+        } else if (clears_origin) {
+          half_pixel_offset_fill_axes_ &= uint8_t(~2u);
+        }
+      }
+      if (d3d_zero_hpo && half_tile_x_fill) {
+        half_pixel_offset_fill_axes_ |= 4u;
+      }
     }
 
    private:
+    void RetireStencilView(void*& view);
     MetalRenderTargetCache& cache_;
     void* texture_;
     uint64_t pixel_format_;
@@ -751,6 +868,9 @@ class MetalRenderTargetCache final : public RenderTargetCache {
     void* msaa_texture_ = nullptr;  // id<MTLTexture>, retained when set.
     uint32_t sample_count_ = 1;
     uint32_t msaa_texture_height_ = 0;
+    void* stencil_view_ = nullptr;       // id<MTLTexture>, retained.
+    void* msaa_stencil_view_ = nullptr;  // id<MTLTexture>, retained.
+    uint8_t half_pixel_offset_fill_axes_ = 0;
   };
 
   // Clears a freshly created texture to zero (color) / the far value (depth)
@@ -1097,6 +1217,11 @@ class MetalRenderTargetCache final : public RenderTargetCache {
     // loads flushed back to a materialize (unbound attachment).
     uint64_t clear_loads = 0, clear_load_tiles = 0, clear_load_flushes = 0;
     uint64_t overwrite_skips = 0, overwrite_skip_tiles = 0;
+    uint64_t overwrite_packs_skipped = 0;
+    uint64_t lazy_clears_deferred = 0, lazy_clears_flushed = 0;
+    uint64_t attachment_clears_deferred = 0;
+    uint64_t direct_transfers_inpass = 0, direct_transfers_outpass = 0;
+    uint64_t canonical_mat_inpass = 0, inpass_mat_flushed = 0;
     // Materialize fate: raster-view tiles materialized from canonical, by
     // what the first draw touching them did. read = it could see the old
     // content (depth/stencil test, blending, partial write mask, pixel
@@ -1121,19 +1246,34 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   // draw has written since (census only).
   std::array<uint8_t, xenos::kEdramTileCount> census_clear_tiles_ = {};
   // Per EDRAM tile: canonical holds an untouched whole-tile resolve clear of
-  // (lo, hi) (production state behind the clear load action).
+  // (lo, hi) (production state behind the clear load action). When
+  // `canonical_dirty` is 1, the clear has not yet been written to
+  // `canonical_edram_` (lazy canonical clear, XE_METAL_LAZY_CANONICAL_CLEAR=0
+  // rolls back): FlushLazyCanonicalClears materializes it into canonical_edram_
+  // before any canonical reader touches those tiles.
   struct TileClear {
     uint32_t lo = 0;
     uint32_t hi = 0;
     uint8_t uniform = 0;
+    uint8_t canonical_dirty = 0;
   };
   std::array<TileClear, xenos::kEdramTileCount> tile_clear_{};
   void SetTileClear(uint32_t start_tiles, uint32_t end_tiles, bool uniform,
-                    uint32_t lo, uint32_t hi);
+                    uint32_t lo, uint32_t hi, bool canonical_dirty = false);
   void ResetTileClears() { tile_clear_.fill(TileClear{}); }
+  bool HasLazyCanonicalClears(uint32_t start_tiles, uint32_t end_tiles) const;
+  bool FlushLazyCanonicalClears(const void* command_buffer,
+                                uint32_t start_tiles, uint32_t end_tiles);
+  bool AttachmentHasTilesOutside(
+      MetalEdramAuthorityTracker::AttachmentId attachment,
+      uint32_t rt_base_tiles, uint32_t rt_tex_end_tiles, uint32_t start_tiles,
+      uint32_t end_tiles) const;
   struct PendingClearLoad {
     bool valid = false;
+    bool is_overwrite = false;
     uint64_t attachment = 0;
+    uint32_t start_tiles = 0;
+    uint32_t end_tiles = 0;
     double color[4] = {0, 0, 0, 0};
     double depth = 0;
     uint32_t stencil = 0;
@@ -1149,6 +1289,66 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   std::array<PendingClearLoad, xenos::kMaxColorRenderTargets + 1>
       pending_clear_load_{};
   bool FlushPendingClearLoad(uint32_t slot, const void* command_buffer);
+
+  // Wave 2: Pending in-pass fragment materializes (both W2.1 direct host-to-host
+  // cross-MSAA/same-format transfers and W2.2 canonical fragment materializes).
+  struct PendingInPassMaterialize {
+    bool valid = false;
+    bool is_direct = false;
+    bool is_depth = false;
+    bool full_cover = false;
+    uint64_t dst_attachment = 0;
+    uint64_t src_attachment = 0;
+    uint32_t start_tiles = 0;
+    uint32_t end_tiles = 0;
+    uint32_t row_start = 0;
+    uint32_t work_height = 0;
+    uint32_t tex_width = 0;
+    uint32_t tex_height = 0;
+    uint32_t hl_mode = 0;
+    std::vector<MetalEdramAuthorityTracker::SyncOperation> fallback_operations;
+  };
+  std::array<PendingInPassMaterialize, xenos::kMaxColorRenderTargets + 1>
+      pending_in_pass_mat_{};
+  bool DirectTransferCompatible(const RenderTarget* src,
+                                const RenderTarget* dst) const;
+  bool EncodeDirectHostTransfer(const void* command_buffer,
+                                RenderTarget* src_rt, RenderTarget* dst_rt,
+                                uint32_t start_tiles, uint32_t end_tiles);
+  bool FlushPendingInPassMaterialize(uint32_t slot, const void* command_buffer);
+  bool FlushAllPendingPassLoads(const void* command_buffer);
+  struct InPassMatPsoKey {
+    uint8_t fn_id = 0;
+    uint8_t target_slot = 0;
+    uint8_t sample_count = 1;
+    uint8_t flags = 0;  // bit 0 = has_depth, bit 1 = has_stencil
+    uint32_t color_fmts[4] = {};
+    bool operator==(const InPassMatPsoKey& o) const {
+      return fn_id == o.fn_id && target_slot == o.target_slot &&
+             sample_count == o.sample_count && flags == o.flags &&
+             color_fmts[0] == o.color_fmts[0] &&
+             color_fmts[1] == o.color_fmts[1] &&
+             color_fmts[2] == o.color_fmts[2] &&
+             color_fmts[3] == o.color_fmts[3];
+    }
+  };
+  struct InPassMatPsoKeyHash {
+    size_t operator()(const InPassMatPsoKey& k) const {
+      size_t h = size_t(k.fn_id) | (size_t(k.target_slot) << 8) |
+                 (size_t(k.sample_count) << 16) | (size_t(k.flags) << 24);
+      for (uint32_t i = 0; i < 4; ++i) {
+        h = h * 1000003u ^ size_t(k.color_fmts[i]);
+      }
+      return h;
+    }
+  };
+  std::unordered_map<InPassMatPsoKey, void*, InPassMatPsoKeyHash>
+      inpass_mat_pipelines_;
+  std::unordered_map<uint64_t, void*> direct_raw_color_pipelines_;
+  void* inpass_color_no_depth_state_ = nullptr;
+  void* inpass_depth_write_state_ = nullptr;
+  void* EnsureInPassMatPipeline(const InPassMatPsoKey& key);
+  bool EnsureInPassDepthStencilStates();
   void NotePackCensusFrame() { ++pack_census_.frames; }
  public:
   void NotePackCensusSwap() { ++pack_census_.frames; }
@@ -1221,6 +1421,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   // XE_METAL_SNAPSHOT_COMPUTE: compute twins of the snapshot resolve passes.
   void* canonical_color_snapshot_cs_pipeline_ = nullptr;
   void* canonical_depth_snapshot_cs_pipeline_ = nullptr;
+  void* canonical_depth_raw_rgba8_cs_pipeline_ = nullptr;
   // Direct colour resolve: the source attachment and texture while a scope
   // is open, and the 8 variant kernels (index = (raw<<2) | (is64<<1) | ms).
   void* direct_color_source_ = nullptr;   // MetalRenderTarget*
@@ -1249,12 +1450,14 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   void* direct_depth_stencil_ = nullptr;  // id<MTLTexture>, retained
   bool direct_depth_ms_ = false;
   void* direct_depth_cs_pipelines_[2] = {};
+  void* direct_depth_raw_rgba8_cs_pipelines_[2] = {};
   void* direct_depth_raw_pipelines_[2] = {};
   void* direct_depth_raw_fwd_pipelines_[2] = {};
   void* direct_depth_fused_pipelines_[2] = {};
   void* direct_depth_fused_fwd_pipelines_[2] = {};
   void* EnsureDirectDepthStencilView();
   void* canonical_resolve_clear_pipeline_ = nullptr;
+  void* canonical_clear_tiles_pipeline_ = nullptr;
   void* canonical_color_msaa_pack_pipeline_ = nullptr;
   void* canonical_color64_msaa_pack_pipeline_ = nullptr;
   void* canonical_color_raw_msaa_pack_pipeline_ = nullptr;
@@ -1275,7 +1478,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
                                        uint32_t end_tiles);
   // The same materialize as a fragment pass, for a single-sample target
   // created without ShaderWrite so Apple GPUs can keep it losslessly
-  // compressed (XE_METAL_RT_COMPRESSIBLE, default on).
+  // compressed (metal_rt_compressible, default on).
   bool EncodeCanonicalColorFragmentMaterialize(const void* command_buffer,
                                                RenderTarget* render_target,
                                                uint32_t start_tiles,
@@ -1381,6 +1584,7 @@ class MetalRenderTargetCache final : public RenderTargetCache {
   std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>>
       snapshot_strip_heights_;
   static constexpr uint64_t kAssemblySnapshotKeyFlag = uint64_t(1) << 40;
+  static constexpr uint64_t kRawDepthSnapshotKeyFlag = uint64_t(1) << 41;
   // The snapshot texture at `snap_key`, created or replaced (exact-size reuse,
   // in-flight-safe retirement) at the draw resolution scale.
   static bool SnapshotComputeEnabled();

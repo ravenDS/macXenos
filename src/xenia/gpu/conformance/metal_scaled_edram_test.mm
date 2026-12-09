@@ -18,6 +18,7 @@
 
 #import <Metal/Metal.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -26,6 +27,7 @@
 
 #include "third_party/catch/include/catch.hpp"
 #include "xenia/gpu/edram_layout.h"
+#include "xenia/gpu/metal/metal_draw_resolution_scale.h"
 #include "xenia/gpu/metal/metal_edram_msl.h"
 #include "xenia/gpu/xenos.h"
 
@@ -398,8 +400,8 @@ TEST_CASE("Packed color snapshots retain every scaled subpixel",
     }
     [hdr_source replaceRegion:MTLRegionMake2D(0, 0, width, height)
         mipmapLevel:0 withBytes:hdr.data() bytesPerRow:width * 8];
-    // CanonicalResolveParams (29 words), identical to the production layout.
-    uint32_t params[29] = {};
+    // CanonicalResolveParams (30 words), identical to the production layout.
+    uint32_t params[30] = {};
     params[1] = 1;  // pitch in tiles
     params[5] = uint32_t(edram.size());
     params[10] = 2;  // source k_2_10_10_10
@@ -530,7 +532,7 @@ TEST_CASE("Direct extended color and fused resolves match canonical at scale",
     id<MTLBuffer> buf_dir = make_buf();
     id<MTLBuffer> buf_fused = make_buf();
 
-    uint32_t params[29] = {};
+    uint32_t params[30] = {};
     params[0] = 0;            // base
     params[1] = pitch_tiles;  // pitch
     params[2] = 0;            // msaa 1x
@@ -808,7 +810,7 @@ TEST_CASE("Direct depth and fused depth resolves match canonical at scale",
     id<MTLBuffer> buf_dir = make_buf();
     id<MTLBuffer> buf_fused = make_buf();
 
-    uint32_t params[29] = {};
+    uint32_t params[30] = {};
     params[0] = 0;  // base
     params[1] = 1;  // pitch
     params[2] = 0;  // msaa 1x
@@ -1190,6 +1192,1140 @@ TEST_CASE("Tight materialize pass preserves rows below misaligned work_height",
     CHECK(color_mismatches_below == 0);
     CHECK(depth_mismatches_in == 0);
     CHECK(depth_mismatches_below == 0);
+  }
+}
+
+TEST_CASE("Scaled canonical EDRAM: lazy tile-range clear matches resolve_canonical_clear",
+          "[metal][scaled_edram][lazy_clear]") {
+  const uint32_t scales[][2] = {{1, 1}, {2, 2}, {3, 3}};
+  for (const auto& sc : scales) {
+    const uint32_t sx = sc[0], sy = sc[1];
+    ScaledMsl msl;
+    if (!msl.Init(sx, sy)) {
+      WARN("No Metal device available");
+      return;
+    }
+    id<MTLFunction> fn_ref =
+        [msl.library newFunctionWithName:@"resolve_canonical_clear"];
+    id<MTLFunction> fn_fast =
+        [msl.library newFunctionWithName:@"clear_canonical_tiles_range"];
+    REQUIRE(fn_ref != nil);
+    REQUIRE(fn_fast != nil);
+    NSError* err = nil;
+    id<MTLComputePipelineState> pso_ref =
+        [msl.device newComputePipelineStateWithFunction:fn_ref error:&err];
+    REQUIRE(pso_ref != nil);
+    id<MTLComputePipelineState> pso_fast =
+        [msl.device newComputePipelineStateWithFunction:fn_fast error:&err];
+    REQUIRE(pso_fast != nil);
+
+    const uint32_t words_per_tile = 80u * 16u * sx * sy;
+    const uint32_t total_tiles = 12u;
+    const uint32_t total_words = total_tiles * words_per_tile;
+    const size_t buf_bytes = size_t(total_words) * sizeof(uint32_t);
+    id<MTLBuffer> buf_ref =
+        [msl.device newBufferWithLength:buf_bytes
+                                options:MTLResourceStorageModeShared];
+    id<MTLBuffer> buf_fast =
+        [msl.device newBufferWithLength:buf_bytes
+                                options:MTLResourceStorageModeShared];
+    REQUIRE(buf_ref != nil);
+    REQUIRE(buf_fast != nil);
+
+    struct Case {
+      uint32_t msaa;
+      uint32_t is_depth;
+      uint32_t fmt_log2;
+      uint32_t lo;
+      uint32_t hi;
+    };
+    const Case cases[] = {
+        {0u, 0u, 0u, 0xA1B2C3D4u, 0xA1B2C3D4u},  // 1x 32bpp color
+        {2u, 1u, 0u, 0x7F80005Au, 0x7F80005Au},  // 4x depth+stencil
+        {1u, 0u, 1u, 0x11223344u, 0x55667788u},  // 2x 64bpp color
+    };
+    for (const auto& c : cases) {
+      std::memset(buf_ref.contents, 0xCC, buf_bytes);
+      std::memset(buf_fast.contents, 0xCC, buf_bytes);
+      const uint32_t base_tile = 2u;
+      const uint32_t pitch_tiles = 3u;
+      const uint32_t rows_tiles = 2u;
+      const uint32_t tile_w = (80u >> c.fmt_log2) >> (c.msaa >= 2u ? 1u : 0u);
+      const uint32_t tile_h = 16u >> (c.msaa >= 1u ? 1u : 0u);
+      const uint32_t width = pitch_tiles * tile_w;
+      const uint32_t height = rows_tiles * tile_h;
+      struct RefParams {
+        uint32_t base, pitch, msaa, is_depth, fmt_log2, words;
+        uint32_t source_x, source_y, width, height, clear_lo, clear_hi;
+      } ref_p{base_tile, pitch_tiles, c.msaa, c.is_depth, c.fmt_log2,
+              total_words, 0u, 0u, width, height, c.lo, c.hi};
+      struct FastParams {
+        uint32_t start_tile, tile_count, clear_lo, clear_hi, words;
+      } fast_p{base_tile, pitch_tiles * rows_tiles, c.lo, c.hi, total_words};
+
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+      [enc setComputePipelineState:pso_ref];
+      [enc setBuffer:buf_ref offset:0 atIndex:0];
+      [enc setBytes:&ref_p length:sizeof(ref_p) atIndex:1];
+      [enc dispatchThreadgroups:MTLSizeMake((width * sx + 7u) / 8u,
+                                            (height * sy + 7u) / 8u,
+                                            1u << c.msaa)
+          threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+      [enc setComputePipelineState:pso_fast];
+      [enc setBuffer:buf_fast offset:0 atIndex:0];
+      [enc setBytes:&fast_p length:sizeof(fast_p) atIndex:1];
+      const uint32_t total_pairs =
+          (fast_p.tile_count * words_per_tile) >> 1u;
+      [enc dispatchThreads:MTLSizeMake(total_pairs, 1, 1)
+          threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.error == nil);
+
+      INFO("scale=" << sx << "x" << sy << " msaa=" << c.msaa
+                    << " depth=" << c.is_depth << " fmt_log2=" << c.fmt_log2);
+      CHECK(std::memcmp(buf_ref.contents, buf_fast.contents, buf_bytes) == 0);
+    }
+  }
+}
+
+TEST_CASE("Wave 2: direct host-to-host depth/color transfer and in-pass MRT isolation",
+          "[metal][scaled_edram][wave2_direct]") {
+  const uint32_t scales[][2] = {{1, 1}, {2, 2}, {3, 3}};
+  for (const auto& sc : scales) {
+    const uint32_t sx = sc[0], sy = sc[1];
+    ScaledMsl msl;
+    if (!msl.Init(sx, sy)) {
+      WARN("No Metal device available");
+      return;
+    }
+    id<MTLFunction> vs = [msl.library newFunctionWithName:@"xe_color_vs"];
+    id<MTLFunction> fs_d_1to4 = [msl.library
+        newFunctionWithName:@"direct_transfer_depth_sten_1x_to_ms_fs"];
+    id<MTLFunction> fs_d_4to1 = [msl.library
+        newFunctionWithName:@"direct_transfer_depth_sten_ms_to_1x_fs"];
+    id<MTLFunction> fs_c_1to4 = [msl.library
+        newFunctionWithName:@"direct_transfer_color_1x_to_ms_fs"];
+    id<MTLFunction> fs_c_4to1 = [msl.library
+        newFunctionWithName:@"direct_transfer_color_ms_to_1x_fs"];
+    id<MTLFunction> fs_inpass_c =
+        [msl.library newFunctionWithName:@"inpass_materialize_color_1x_fs"];
+    REQUIRE(vs != nil);
+    REQUIRE(fs_d_1to4 != nil);
+    REQUIRE(fs_d_4to1 != nil);
+    REQUIRE(fs_c_1to4 != nil);
+    REQUIRE(fs_c_4to1 != nil);
+    REQUIRE(fs_inpass_c != nil);
+
+    // Build 1x -> 4x -> 1x round-trip pipelines for depth+stencil and color.
+    auto make_depth_pso = [&](id<MTLFunction> fs, NSUInteger samples,
+                              bool with_mrt_colors) {
+      MTLRenderPipelineDescriptor* rpd =
+          [[MTLRenderPipelineDescriptor alloc] init];
+      rpd.vertexFunction = vs;
+      rpd.fragmentFunction = fs;
+      rpd.rasterSampleCount = samples;
+      rpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+      rpd.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+      if (with_mrt_colors) {
+        rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        rpd.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+        rpd.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        rpd.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+      }
+      NSError* err = nil;
+      id<MTLRenderPipelineState> pso =
+          [msl.device newRenderPipelineStateWithDescriptor:rpd error:&err];
+      REQUIRE(pso != nil);
+      return pso;
+    };
+    auto make_color_pso = [&](id<MTLFunction> fs, NSUInteger samples,
+                              bool with_mrt) {
+      MTLRenderPipelineDescriptor* rpd =
+          [[MTLRenderPipelineDescriptor alloc] init];
+      rpd.vertexFunction = vs;
+      rpd.fragmentFunction = fs;
+      rpd.rasterSampleCount = samples;
+      rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+      rpd.colorAttachments[0].writeMask = MTLColorWriteMaskAll;
+      if (with_mrt) {
+        rpd.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        rpd.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+        rpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+        rpd.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+      }
+      NSError* err = nil;
+      id<MTLRenderPipelineState> pso =
+          [msl.device newRenderPipelineStateWithDescriptor:rpd error:&err];
+      REQUIRE(pso != nil);
+      return pso;
+    };
+
+    id<MTLRenderPipelineState> pso_d_1to4 = make_depth_pso(fs_d_1to4, 4, false);
+    id<MTLRenderPipelineState> pso_d_4to1_mrt =
+        make_depth_pso(fs_d_4to1, 1, true);
+    id<MTLRenderPipelineState> pso_c_1to4 = make_color_pso(fs_c_1to4, 4, false);
+    id<MTLRenderPipelineState> pso_c_4to1_mrt =
+        make_color_pso(fs_c_4to1, 1, true);
+
+    MTLDepthStencilDescriptor* dsd_w = [[MTLDepthStencilDescriptor alloc] init];
+    dsd_w.depthCompareFunction = MTLCompareFunctionAlways;
+    dsd_w.depthWriteEnabled = YES;
+    MTLStencilDescriptor* sd_w = [[MTLStencilDescriptor alloc] init];
+    sd_w.stencilCompareFunction = MTLCompareFunctionAlways;
+    sd_w.depthStencilPassOperation = MTLStencilOperationReplace;
+    sd_w.writeMask = 0xFF;
+    dsd_w.frontFaceStencil = sd_w;
+    dsd_w.backFaceStencil = sd_w;
+    id<MTLDepthStencilState> ds_write =
+        [msl.device newDepthStencilStateWithDescriptor:dsd_w];
+
+    MTLDepthStencilDescriptor* dsd_no =
+        [[MTLDepthStencilDescriptor alloc] init];
+    dsd_no.depthCompareFunction = MTLCompareFunctionAlways;
+    dsd_no.depthWriteEnabled = NO;
+    MTLStencilDescriptor* sd_no = [[MTLStencilDescriptor alloc] init];
+    sd_no.stencilCompareFunction = MTLCompareFunctionAlways;
+    sd_no.writeMask = 0x00;
+    dsd_no.frontFaceStencil = sd_no;
+    dsd_no.backFaceStencil = sd_no;
+    id<MTLDepthStencilState> ds_none =
+        [msl.device newDepthStencilStateWithDescriptor:dsd_no];
+
+    // 2x2 tiles: 1x is 160*sx x 32*sy, 4x is 80*sx x 16*sy.
+    const uint32_t pitch = 2u;
+    const uint32_t w1 = 80u * pitch * sx;
+    const uint32_t h1 = 16u * 2u * sy;
+    const uint32_t w4 = w1 / 2u;
+    const uint32_t h4 = h1 / 2u;
+
+    auto new_tex = [&](MTLPixelFormat fmt, uint32_t w, uint32_t h,
+                       NSUInteger samples, MTLTextureUsage usage) {
+      MTLTextureDescriptor* d = [[MTLTextureDescriptor alloc] init];
+      d.textureType = samples > 1 ? MTLTextureType2DMultisample
+                                  : MTLTextureType2D;
+      d.pixelFormat = fmt;
+      d.width = w;
+      d.height = h;
+      d.sampleCount = samples;
+      d.usage = usage;
+      d.storageMode = MTLStorageModePrivate;
+      id<MTLTexture> t = [msl.device newTextureWithDescriptor:d];
+      REQUIRE(t != nil);
+      return t;
+    };
+
+    const MTLTextureUsage d_usage = MTLTextureUsageRenderTarget |
+                                    MTLTextureUsageShaderRead |
+                                    MTLTextureUsagePixelFormatView;
+    const MTLTextureUsage c_usage =
+        MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> d_src_1x =
+        new_tex(MTLPixelFormatDepth32Float_Stencil8, w1, h1, 1, d_usage);
+    id<MTLTexture> d_mid_4x =
+        new_tex(MTLPixelFormatDepth32Float_Stencil8, w4, h4, 4, d_usage);
+    id<MTLTexture> d_dst_1x =
+        new_tex(MTLPixelFormatDepth32Float_Stencil8, w1, h1, 1, d_usage);
+    id<MTLTexture> c_src_1x =
+        new_tex(MTLPixelFormatRGBA8Unorm, w1, h1, 1, c_usage);
+    id<MTLTexture> c_mid_4x =
+        new_tex(MTLPixelFormatRGBA8Unorm, w4, h4, 4, c_usage);
+    id<MTLTexture> c_dst_1x =
+        new_tex(MTLPixelFormatRGBA8Unorm, w1, h1, 1, c_usage);
+    id<MTLTexture> c_guard_1x =
+        new_tex(MTLPixelFormatRGBA8Unorm, w1, h1, 1, c_usage);
+
+    // Seed d_src_1x (depth=0.25, stencil=0x5A) and c_src_1x (0.2, 0.4, 0.6,
+    // 0.8), and c_guard_1x with sentinel (1.0, 0.0, 1.0, 1.0).
+    id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+    {
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.depthAttachment.texture = d_src_1x;
+      rp.depthAttachment.loadAction = MTLLoadActionClear;
+      rp.depthAttachment.storeAction = MTLStoreActionStore;
+      rp.depthAttachment.clearDepth = 0.25;
+      rp.stencilAttachment.texture = d_src_1x;
+      rp.stencilAttachment.loadAction = MTLLoadActionClear;
+      rp.stencilAttachment.storeAction = MTLStoreActionStore;
+      rp.stencilAttachment.clearStencil = 0x5A;
+      rp.colorAttachments[0].texture = c_src_1x;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[0].clearColor =
+          MTLClearColorMake(51.0 / 255.0, 102.0 / 255.0, 153.0 / 255.0, 1.0);
+      rp.colorAttachments[1].texture = c_guard_1x;
+      rp.colorAttachments[1].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[1].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[1].clearColor = MTLClearColorMake(1.0, 0.0, 1.0, 1.0);
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      [enc endEncoding];
+    }
+
+    struct DirectParams {
+      uint32_t dst_base, dst_pitch, dst_msaa;
+      uint32_t src_base, src_pitch, src_msaa;
+      uint32_t start_tiles, end_tiles;
+      uint32_t format, fmt_log2;
+      uint32_t src_fill_axes;
+    };
+    id<MTLTexture> d_src_sten =
+        [d_src_1x newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
+    id<MTLTexture> d_mid_sten =
+        [d_mid_4x newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
+    REQUIRE(d_src_sten != nil);
+    REQUIRE(d_mid_sten != nil);
+
+    // Step 1: Direct 1x -> 4x (depth+stencil and color).
+    {
+      DirectParams dp{0, pitch, 2, 0, pitch, 0, 0, 4, 1, 0, 0};
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.depthAttachment.texture = d_mid_4x;
+      rp.depthAttachment.loadAction = MTLLoadActionDontCare;
+      rp.depthAttachment.storeAction = MTLStoreActionStore;
+      rp.stencilAttachment.texture = d_mid_4x;
+      rp.stencilAttachment.loadAction = MTLLoadActionDontCare;
+      rp.stencilAttachment.storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso_d_1to4];
+      [enc setDepthStencilState:ds_write];
+      [enc setStencilReferenceValue:0];
+      [enc setFragmentTexture:d_src_1x atIndex:0];
+      [enc setFragmentTexture:d_src_sten atIndex:1];
+      [enc setFragmentBytes:&dp length:sizeof(dp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+    }
+    {
+      DirectParams cp{0, pitch, 2, 0, pitch, 0, 0, 4, 0, 0, 0};
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = c_mid_4x;
+      rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso_c_1to4];
+      [enc setFragmentTexture:c_src_1x atIndex:0];
+      [enc setFragmentBytes:&cp length:sizeof(cp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+    }
+    // Step 2: In-pass MRT 4x -> 1x: depth into d_dst_1x, color into c_dst_1x,
+    // while c_guard_1x is ALSO bound as color[1] and must stay untouched!
+    {
+      DirectParams dp{0, pitch, 0, 0, pitch, 2, 0, 4, 1, 0, 0};
+      DirectParams cp{0, pitch, 0, 0, pitch, 2, 0, 4, 0, 0, 0};
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.depthAttachment.texture = d_dst_1x;
+      rp.depthAttachment.loadAction = MTLLoadActionDontCare;
+      rp.depthAttachment.storeAction = MTLStoreActionStore;
+      rp.stencilAttachment.texture = d_dst_1x;
+      rp.stencilAttachment.loadAction = MTLLoadActionDontCare;
+      rp.stencilAttachment.storeAction = MTLStoreActionStore;
+      rp.colorAttachments[0].texture = c_dst_1x;
+      rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[1].texture = c_guard_1x;
+      rp.colorAttachments[1].loadAction = MTLLoadActionLoad;
+      rp.colorAttachments[1].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      // Draw 0: depth+stencil 4x -> 1x (color0 & color1 masked out).
+      [enc setRenderPipelineState:pso_d_4to1_mrt];
+      [enc setDepthStencilState:ds_write];
+      [enc setStencilReferenceValue:0];
+      [enc setFragmentTexture:d_mid_4x atIndex:0];
+      [enc setFragmentTexture:d_mid_sten atIndex:1];
+      [enc setFragmentBytes:&dp length:sizeof(dp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      // Draw 1: color0 4x -> 1x (color1 & depth/stencil masked out).
+      [enc setRenderPipelineState:pso_c_4to1_mrt];
+      [enc setDepthStencilState:ds_none];
+      [enc setFragmentTexture:c_mid_4x atIndex:0];
+      [enc setFragmentBytes:&cp length:sizeof(cp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+    }
+
+    const size_t px_count = size_t(w1) * h1;
+    id<MTLBuffer> rb_d =
+        [msl.device newBufferWithLength:px_count * sizeof(float)
+                                options:MTLResourceStorageModeShared];
+    id<MTLBuffer> rb_s =
+        [msl.device newBufferWithLength:px_count
+                                options:MTLResourceStorageModeShared];
+    id<MTLBuffer> rb_c =
+        [msl.device newBufferWithLength:px_count * sizeof(uint32_t)
+                                options:MTLResourceStorageModeShared];
+    id<MTLBuffer> rb_g =
+        [msl.device newBufferWithLength:px_count * sizeof(uint32_t)
+                                options:MTLResourceStorageModeShared];
+    {
+      id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+      [blit copyFromTexture:d_dst_1x
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(w1, h1, 1)
+                   toBuffer:rb_d
+          destinationOffset:0
+     destinationBytesPerRow:w1 * sizeof(float)
+   destinationBytesPerImage:px_count * sizeof(float)
+                    options:MTLBlitOptionDepthFromDepthStencil];
+      [blit copyFromTexture:d_dst_1x
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(w1, h1, 1)
+                   toBuffer:rb_s
+          destinationOffset:0
+     destinationBytesPerRow:w1
+   destinationBytesPerImage:px_count
+                    options:MTLBlitOptionStencilFromDepthStencil];
+      [blit copyFromTexture:c_dst_1x
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(w1, h1, 1)
+                   toBuffer:rb_c
+          destinationOffset:0
+     destinationBytesPerRow:w1 * sizeof(uint32_t)
+   destinationBytesPerImage:px_count * sizeof(uint32_t)];
+      [blit copyFromTexture:c_guard_1x
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(w1, h1, 1)
+                   toBuffer:rb_g
+          destinationOffset:0
+     destinationBytesPerRow:w1 * sizeof(uint32_t)
+   destinationBytesPerImage:px_count * sizeof(uint32_t)];
+      [blit endEncoding];
+    }
+    [cb commit];
+    [cb waitUntilCompleted];
+    REQUIRE(cb.error == nil);
+
+    const auto* d_out = static_cast<const float*>(rb_d.contents);
+    const auto* s_out = static_cast<const uint8_t*>(rb_s.contents);
+    const auto* c_out = static_cast<const uint32_t*>(rb_c.contents);
+    const auto* g_out = static_cast<const uint32_t*>(rb_g.contents);
+    uint32_t d_bad = 0, s_bad = 0, c_bad = 0, g_bad = 0;
+    const uint32_t expect_c = 0xFF996633u;  // (51, 102, 153, 255)
+    const uint32_t expect_g = 0xFFFF00FFu;  // (255, 0, 255, 255)
+    for (size_t i = 0; i < px_count; ++i) {
+      if (std::abs(d_out[i] - 0.25f) > 1e-6f) ++d_bad;
+      if (s_out[i] != 0x5Au) ++s_bad;
+      if (c_out[i] != expect_c) ++c_bad;
+      if (g_out[i] != expect_g) ++g_bad;
+    }
+    INFO("scale=" << sx << "x" << sy);
+    CHECK(d_bad == 0);
+    CHECK(s_bad == 0);
+    CHECK(c_bad == 0);
+    CHECK(g_bad == 0);
+  }
+}
+
+TEST_CASE(
+    "Wave 3 MTLResidencySet heap coalescing makes suballocated textures resident",
+    "[metal][scaled_edram][wave3_residency_heap]") {
+  if (@available(macOS 15.0, *)) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (!device) {
+      WARN("No Metal device available");
+      return;
+    }
+    MTLHeapDescriptor* hd = [[MTLHeapDescriptor alloc] init];
+    hd.size = 4u * 1024u * 1024u;
+    hd.storageMode = MTLStorageModePrivate;
+    hd.type = MTLHeapTypeAutomatic;
+    id<MTLHeap> heap = [device newHeapWithDescriptor:hd];
+    REQUIRE(heap != nil);
+
+    MTLTextureDescriptor* td = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                     width:64
+                                    height:64
+                                 mipmapped:NO];
+    td.storageMode = MTLStorageModePrivate;
+    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget |
+               MTLTextureUsagePixelFormatView;
+    id<MTLTexture> tex = [heap newTextureWithDescriptor:td];
+    REQUIRE(tex != nil);
+    CHECK(tex.heap == heap);
+    id<MTLTexture> view =
+        [tex newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm];
+    REQUIRE(view != nil);
+    CHECK(view.heap == heap);
+
+    MTLResidencySetDescriptor* rsd = [[MTLResidencySetDescriptor alloc] init];
+    rsd.initialCapacity = 8;
+    NSError* err = nil;
+    id<MTLResidencySet> set = [device newResidencySetWithDescriptor:rsd
+                                                              error:&err];
+    REQUIRE(set != nil);
+    [set addAllocation:heap];
+    [set commit];
+    CHECK(set.allocationCount == 1);
+  }
+}
+
+TEST_CASE("Scaled snapshot-fit DoF prefilter predicate and GPU kernel",
+          "[l1][metal][draw_resolution_scale][snapshot_fit_prefilter]") {
+  // Regression guard for Ultra Street Fighter IV (434307FC) 2x/3x DoF blur
+  // chain aliasing: small (<= 320x256) scaled color fitted views must engage
+  // the scale-matched 9-tap Gaussian prefilter while 1x, depth, and full-res
+  // targets stay raw blits.
+  CHECK(metal::MetalScaledSnapshotFitWantsPrefilter(false, 320, 180, 2, 2));
+  CHECK(metal::MetalScaledSnapshotFitWantsPrefilter(false, 160, 90, 3, 3));
+  CHECK(metal::MetalScaledSnapshotFitWantsPrefilter(false, 320, 256, 2, 2));
+  CHECK_FALSE(metal::MetalScaledSnapshotFitWantsPrefilter(true, 320, 180, 3, 3));
+  CHECK_FALSE(
+      metal::MetalScaledSnapshotFitWantsPrefilter(false, 320, 180, 1, 1));
+  CHECK_FALSE(
+      metal::MetalScaledSnapshotFitWantsPrefilter(false, 321, 180, 3, 3));
+  CHECK_FALSE(
+      metal::MetalScaledSnapshotFitWantsPrefilter(false, 1280, 720, 3, 3));
+  CHECK(metal::MetalScaledSnapshotFitPrefilterOffset(2, 1) == Approx(1.0f));
+  CHECK(metal::MetalScaledSnapshotFitPrefilterOffset(3, 1) == Approx(1.5f));
+  CHECK(metal::MetalScaledSnapshotFitPrefilterOffset(3, 2) == Approx(2.25f));
+
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (!device) {
+    WARN("No Metal device available");
+    return;
+  }
+  NSError* err = nil;
+  id<MTLLibrary> lib = [device
+      newLibraryWithSource:
+          [NSString stringWithUTF8String:metal::kMetalSnapshotFitPrefilterMsl]
+                   options:nil
+                     error:&err];
+  REQUIRE(lib != nil);
+  id<MTLFunction> fn = [lib newFunctionWithName:@"snapshot_fit_prefilter_cs"];
+  REQUIRE(fn != nil);
+  id<MTLComputePipelineState> pso =
+      [device newComputePipelineStateWithFunction:fn error:&err];
+  REQUIRE(pso != nil);
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  REQUIRE(queue != nil);
+
+  for (uint32_t scale : {2u, 3u}) {
+    const uint32_t gw = 32, gh = 16;
+    const uint32_t hw = gw * scale, hh = gh * scale;
+    MTLTextureDescriptor* td = [[MTLTextureDescriptor alloc] init];
+    td.textureType = MTLTextureType2DArray;
+    td.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    td.width = hw;
+    td.height = hh;
+    td.arrayLength = 1;
+    td.mipmapLevelCount = 1;
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+
+    id<MTLTexture> src = [device newTextureWithDescriptor:td];
+    id<MTLTexture> dst = [device newTextureWithDescriptor:td];
+    REQUIRE(src != nil);
+    REQUIRE(dst != nil);
+
+    // Top half: uniform color (must preserve DC level exactly).
+    // Bottom half: sub-guest-texel high-frequency stripes (must attenuate
+    // contrast so fixed-tap 2*scale guest blur shaders don't produce blocky
+    // bokeh aliasing).
+    std::vector<uint8_t> in_bytes(size_t(hw) * hh * 4u, 0u);
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const size_t idx = (size_t(y) * hw + x) * 4u;
+        if (y < hh / 2u) {
+          in_bytes[idx + 0] = 64;
+          in_bytes[idx + 1] = 128;
+          in_bytes[idx + 2] = 192;
+          in_bytes[idx + 3] = 255;
+        } else {
+          // Alternating bright/dark host texels inside each guest texel.
+          const uint8_t v = ((x + y) & 1u) ? 240 : 16;
+          in_bytes[idx + 0] = v;
+          in_bytes[idx + 1] = v;
+          in_bytes[idx + 2] = v;
+          in_bytes[idx + 3] = 255;
+        }
+      }
+    }
+    [src replaceRegion:MTLRegionMake2D(0, 0, hw, hh)
+           mipmapLevel:0
+                 slice:0
+             withBytes:in_bytes.data()
+           bytesPerRow:hw * 4u
+         bytesPerImage:0];
+
+    const metal::MetalScaledSnapshotFitPrefilterParams params{
+        hw,
+        hh,
+        metal::MetalScaledSnapshotFitPrefilterOffset(scale, 1u),
+        metal::MetalScaledSnapshotFitPrefilterOffset(scale, 1u),
+    };
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> comp = [cb computeCommandEncoder];
+    [comp setComputePipelineState:pso];
+    [comp setTexture:src atIndex:0];
+    [comp setTexture:dst atIndex:1];
+    [comp setBytes:&params length:sizeof(params) atIndex:0];
+    const NSUInteger tw = pso.threadExecutionWidth;
+    const NSUInteger th =
+        std::max<NSUInteger>(1, pso.maxTotalThreadsPerThreadgroup / tw);
+    [comp dispatchThreads:MTLSizeMake(hw, hh, 1)
+        threadsPerThreadgroup:MTLSizeMake(tw, th, 1)];
+    [comp endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+
+    std::vector<uint8_t> out_bytes(size_t(hw) * hh * 4u, 0u);
+    [dst getBytes:out_bytes.data()
+          bytesPerRow:hw * 4u
+        bytesPerImage:0
+           fromRegion:MTLRegionMake2D(0, 0, hw, hh)
+          mipmapLevel:0
+                slice:0];
+
+    // Interior uniform region (away from the midline seam) stays exact.
+    for (uint32_t y = 0; y < hh / 2u - scale; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const size_t idx = (size_t(y) * hw + x) * 4u;
+        CHECK(std::abs(int(out_bytes[idx + 0]) - 64) <= 1);
+        CHECK(std::abs(int(out_bytes[idx + 1]) - 128) <= 1);
+        CHECK(std::abs(int(out_bytes[idx + 2]) - 192) <= 1);
+        CHECK(out_bytes[idx + 3] == 255);
+      }
+    }
+    // Interior striped region must be strongly smoothed toward the midpoint
+    // (128), reducing peak-to-peak swing from 224 to well under 80.
+    int min_v = 255, max_v = 0;
+    for (uint32_t y = hh / 2u + scale; y < hh - scale; ++y) {
+      for (uint32_t x = scale; x < hw - scale; ++x) {
+        const int v = out_bytes[(size_t(y) * hw + x) * 4u];
+        min_v = std::min(min_v, v);
+        max_v = std::max(max_v, v);
+      }
+    }
+    INFO("scale=" << scale << " min_v=" << min_v << " max_v=" << max_v);
+    CHECK((max_v - min_v) < 80);
+    CHECK(min_v > 80);
+    CHECK(max_v < 180);
+  }
+}
+
+TEST_CASE(
+    "Scaled canonical EDRAM pack fills half-pixel-offset origin subpixels",
+    "[metal][draw_resolution_scale]") {
+  for (uint32_t scale : {1u, 2u, 3u}) {
+    ScaledMsl msl;
+    if (!msl.Init(scale, scale)) {
+      return;
+    }
+    const uint32_t gw = 80u, gh = 16u;
+    const uint32_t hw = gw * scale, hh = gh * scale;
+    const uint32_t fill_px = scale >> 1u;
+    const uint32_t edram_words = hw * hh;
+    const uint32_t kSentinel = 0xFFFF00FFu;  // bright magenta (R=255,G=0,B=255,A=255)
+
+    MTLTextureDescriptor* td = [[MTLTextureDescriptor alloc] init];
+    td.textureType = MTLTextureType2D;
+    td.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    td.width = hw;
+    td.height = hh;
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> tex = [msl.device newTextureWithDescriptor:td];
+    REQUIRE(tex != nil);
+
+    std::vector<uint32_t> pixels(size_t(hw) * hh, 0u);
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        if (x < fill_px || y < fill_px) {
+          pixels[size_t(y) * hw + x] = kSentinel;
+        } else {
+          uint32_t r = (x * 7u + 13u) & 0xFFu;
+          uint32_t g = (y * 11u + 29u) & 0xFFu;
+          uint32_t b = ((x + y) * 5u + 41u) & 0xFFu;
+          pixels[size_t(y) * hw + x] = r | (g << 8) | (b << 16) | (0xFFu << 24);
+        }
+      }
+    }
+    [tex replaceRegion:MTLRegionMake2D(0, 0, hw, hh)
+           mipmapLevel:0
+             withBytes:pixels.data()
+           bytesPerRow:hw * 4u];
+
+    struct SurfaceParamsHost {
+      uint32_t base, pitch, msaa, is_depth, fmt_log2, words;
+    } sp{0u, 1u, 0u, 0u, 0u, edram_words};
+    uint32_t range[2] = {0u, 1u};
+    uint32_t color_format = 0u;  // k_8_8_8_8
+    uint32_t row_start = 0u;
+
+    auto run_pack = [&](uint32_t fill_axes) {
+      id<MTLBuffer> canonical =
+          [msl.device newBufferWithLength:edram_words * 4u
+                                  options:MTLResourceStorageModeShared];
+      std::memset(canonical.contents, 0, edram_words * 4u);
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+      id<MTLComputePipelineState> pso = msl.Pipeline("pack_color_range");
+      [enc setComputePipelineState:pso];
+      [enc setTexture:tex atIndex:0];
+      [enc setBuffer:canonical offset:0 atIndex:0];
+      [enc setBytes:&sp length:sizeof(sp) atIndex:1];
+      [enc setBytes:&color_format length:sizeof(color_format) atIndex:2];
+      [enc setBytes:range length:sizeof(range) atIndex:3];
+      [enc setBytes:&row_start length:sizeof(row_start) atIndex:7];
+      [enc setBytes:&fill_axes length:sizeof(fill_axes) atIndex:8];
+      [enc dispatchThreads:MTLSizeMake(hw, hh, 1)
+          threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+      std::vector<uint32_t> out(edram_words);
+      std::memcpy(out.data(), canonical.contents, edram_words * 4u);
+      return out;
+    };
+
+    const auto packed_nofill = run_pack(0u);
+    const auto packed_fill = run_pack(3u);
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const uint32_t idx =
+            ScaledEdramOffsetBytes(x, y, 0u, 1u, 0u, false, 0u, 0u, scale,
+                                   scale) >>
+            2u;
+        const uint32_t expected_nofill = pixels[size_t(y) * hw + x];
+        const uint32_t rx = std::max(x, fill_px);
+        const uint32_t ry = std::max(y, fill_px);
+        const uint32_t expected_fill = pixels[size_t(ry) * hw + rx];
+        REQUIRE(packed_nofill[idx] == expected_nofill);
+        REQUIRE(packed_fill[idx] == expected_fill);
+      }
+    }
+  }
+}
+
+TEST_CASE(
+    "Scaled snapshot resolve fills half-pixel-offset origin subpixels",
+    "[metal][draw_resolution_scale]") {
+  for (uint32_t scale : {1u, 2u, 3u}) {
+    ScaledMsl msl;
+    if (!msl.Init(scale, scale)) {
+      return;
+    }
+    const uint32_t gw = 16u, gh = 8u;
+    const uint32_t hw = gw * scale, hh = gh * scale;
+    const uint32_t fill_px = scale >> 1u;
+    const uint32_t edram_words = 80u * scale * 16u * scale;
+    const uint32_t kSentinel = 0xFFFF00FFu;
+    const uint32_t source_y_guest = 8u;  // Test non-zero vertical strip offset.
+
+    std::vector<uint32_t> edram(edram_words, 0u);
+    auto pixel_color = [&](uint32_t x, uint32_t y) -> uint32_t {
+      uint32_t r = (x * 9u + 17u) & 0xFFu;
+      uint32_t g = (y * 13u + 23u) & 0xFFu;
+      uint32_t b = ((x + y) * 3u + 51u) & 0xFFu;
+      return r | (g << 8) | (b << 16) | (0xFFu << 24);
+    };
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const uint32_t hy = source_y_guest * scale + y;
+        const uint32_t idx =
+            ScaledEdramOffsetBytes(x, hy, 0u, 1u, 0u, false, 0u, 0u, scale,
+                                   scale) >>
+            2u;
+        edram[idx] = (x < fill_px || y < fill_px) ? kSentinel
+                                                  : pixel_color(x, y);
+      }
+    }
+    id<MTLBuffer> canonical =
+        [msl.device newBufferWithBytes:edram.data()
+                                length:edram.size() * 4u
+                               options:MTLResourceStorageModeShared];
+
+    auto run_resolve = [&](uint32_t fill_hpo) {
+      MTLTextureDescriptor* sd = [[MTLTextureDescriptor alloc] init];
+      sd.textureType = MTLTextureType2DArray;
+      sd.pixelFormat = MTLPixelFormatRGBA8Unorm;
+      sd.width = hw;
+      sd.height = hh;
+      sd.arrayLength = 1;
+      sd.storageMode = MTLStorageModeShared;
+      sd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+      id<MTLTexture> snap = [msl.device newTextureWithDescriptor:sd];
+      REQUIRE(snap != nil);
+
+      uint32_t params[30] = {};
+      params[1] = 1u;  // pitch
+      params[5] = edram_words;
+      params[7] = source_y_guest;  // source_y
+      float bias = 1.0f;
+      std::memcpy(&params[13], &bias, 4);
+      params[14] = gw;
+      params[15] = gh;
+      params[29] = fill_hpo;
+      uint32_t origin[2] = {0u, 0u};
+
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+      [enc setComputePipelineState:msl.Pipeline("resolve_canonical_color_cs")];
+      [enc setBuffer:canonical offset:0 atIndex:0];
+      [enc setBytes:params length:sizeof(params) atIndex:1];
+      [enc setBytes:origin length:sizeof(origin) atIndex:2];
+      [enc setTexture:snap atIndex:0];
+      [enc dispatchThreads:MTLSizeMake(hw, hh, 1)
+          threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+
+      std::vector<uint32_t> out(size_t(hw) * hh, 0u);
+      [snap getBytes:out.data()
+            bytesPerRow:hw * 4u
+          bytesPerImage:0
+             fromRegion:MTLRegionMake2D(0, 0, hw, hh)
+            mipmapLevel:0
+                  slice:0];
+      return out;
+    };
+
+    const auto out_nofill = run_resolve(0u);
+    const auto out_fill = run_resolve(3u);
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const uint32_t expected_nofill =
+            (x < fill_px || y < fill_px) ? kSentinel : pixel_color(x, y);
+        const uint32_t rx = std::max(x, fill_px);
+        const uint32_t ry = std::max(y, fill_px);
+        const uint32_t expected_fill = pixel_color(rx, ry);
+        REQUIRE(out_nofill[size_t(y) * hw + x] == expected_nofill);
+        REQUIRE(out_fill[size_t(y) * hw + x] == expected_fill);
+      }
+    }
+  }
+}
+
+TEST_CASE(
+    "Direct host-to-host transfer fills half-pixel-offset origin subpixels",
+    "[metal][draw_resolution_scale][wave2_direct]") {
+  for (uint32_t scale : {1u, 2u, 3u}) {
+    ScaledMsl msl;
+    if (!msl.Init(scale, scale)) {
+      return;
+    }
+    id<MTLFunction> vs = [msl.library newFunctionWithName:@"xe_color_vs"];
+    id<MTLFunction> fs =
+        [msl.library newFunctionWithName:@"direct_transfer_color_1x_to_1x_fs"];
+    REQUIRE(vs != nil);
+    REQUIRE(fs != nil);
+
+    MTLRenderPipelineDescriptor* rpd =
+        [[MTLRenderPipelineDescriptor alloc] init];
+    rpd.vertexFunction = vs;
+    rpd.fragmentFunction = fs;
+    rpd.rasterSampleCount = 1;
+    rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    rpd.colorAttachments[0].writeMask = MTLColorWriteMaskAll;
+    NSError* err = nil;
+    id<MTLRenderPipelineState> pso =
+        [msl.device newRenderPipelineStateWithDescriptor:rpd error:&err];
+    REQUIRE(pso != nil);
+
+    const uint32_t pitch = 1u;
+    const uint32_t hw = 80u * scale;
+    const uint32_t hh = 16u * scale;
+    const uint32_t fill_px = scale >> 1u;
+    const uint32_t kSentinel = 0xFFFF00FFu;
+
+    std::vector<uint32_t> src_pixels(size_t(hw) * hh, 0u);
+    auto pixel_color = [&](uint32_t x, uint32_t y) -> uint32_t {
+      uint32_t r = (x * 7u + 19u) & 0xFFu;
+      uint32_t g = (y * 11u + 29u) & 0xFFu;
+      uint32_t b = ((x + y) * 5u + 41u) & 0xFFu;
+      return r | (g << 8) | (b << 16) | (0xFFu << 24);
+    };
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        src_pixels[size_t(y) * hw + x] =
+            (x < fill_px || y < fill_px) ? kSentinel : pixel_color(x, y);
+      }
+    }
+
+    MTLTextureDescriptor* td = [[MTLTextureDescriptor alloc] init];
+    td.textureType = MTLTextureType2D;
+    td.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    td.width = hw;
+    td.height = hh;
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> src_tex = [msl.device newTextureWithDescriptor:td];
+    REQUIRE(src_tex != nil);
+    [src_tex replaceRegion:MTLRegionMake2D(0, 0, hw, hh)
+               mipmapLevel:0
+                 withBytes:src_pixels.data()
+               bytesPerRow:hw * 4u];
+
+    struct DirectParams {
+      uint32_t dst_base, dst_pitch, dst_msaa;
+      uint32_t src_base, src_pitch, src_msaa;
+      uint32_t start_tiles, end_tiles;
+      uint32_t format, fmt_log2;
+      uint32_t src_fill_axes;
+    };
+
+    auto run_transfer = [&](uint32_t src_fill_axes) {
+      id<MTLTexture> dst_tex = [msl.device newTextureWithDescriptor:td];
+      REQUIRE(dst_tex != nil);
+      DirectParams dp{0, pitch, 0, 0, pitch, 0, 0, 1, 0, 0, src_fill_axes};
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = dst_tex;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso];
+      [enc setFragmentTexture:src_tex atIndex:0];
+      [enc setFragmentBytes:&dp length:sizeof(dp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+
+      std::vector<uint32_t> out(size_t(hw) * hh, 0u);
+      [dst_tex getBytes:out.data()
+            bytesPerRow:hw * 4u
+             fromRegion:MTLRegionMake2D(0, 0, hw, hh)
+            mipmapLevel:0];
+      return out;
+    };
+
+    const auto out_nofill = run_transfer(0u);
+    const auto out_fill = run_transfer(3u);
+    for (uint32_t y = 0; y < hh; ++y) {
+      for (uint32_t x = 0; x < hw; ++x) {
+        const uint32_t expected_nofill = src_pixels[size_t(y) * hw + x];
+        const uint32_t rx = std::max(x, fill_px);
+        const uint32_t ry = std::max(y, fill_px);
+        const uint32_t expected_fill = src_pixels[size_t(ry) * hw + rx];
+        REQUIRE(out_nofill[size_t(y) * hw + x] == expected_nofill);
+        REQUIRE(out_fill[size_t(y) * hw + x] == expected_fill);
+      }
+    }
+  }
+}
+
+TEST_CASE(
+    "Half-tile HPO fill (bit 2) and raw RGBA8 depth snapshot at 2x and 3x",
+    "[metal][draw_resolution_scale][raw_depth_snapshot]") {
+  for (uint32_t scale : {2u, 3u}) {
+    ScaledMsl msl;
+    if (!msl.Init(scale, scale)) {
+      return;
+    }
+
+    // 1) Verify xe_pack_fill_pixel bit 2 fills [40*S*k, +S>>1) at every
+    //    half-tile X boundary via direct_transfer_color_1x_to_1x_fs.
+    {
+      id<MTLFunction> vs = [msl.library newFunctionWithName:@"xe_color_vs"];
+      id<MTLFunction> fs = [msl.library
+          newFunctionWithName:@"direct_transfer_color_1x_to_1x_fs"];
+      REQUIRE(vs != nil);
+      REQUIRE(fs != nil);
+      MTLRenderPipelineDescriptor* rpd =
+          [[MTLRenderPipelineDescriptor alloc] init];
+      rpd.vertexFunction = vs;
+      rpd.fragmentFunction = fs;
+      rpd.rasterSampleCount = 1;
+      rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+      rpd.colorAttachments[0].writeMask = MTLColorWriteMaskAll;
+      NSError* err = nil;
+      id<MTLRenderPipelineState> pso =
+          [msl.device newRenderPipelineStateWithDescriptor:rpd error:&err];
+      REQUIRE(pso != nil);
+
+      const uint32_t hw = 80u * scale;
+      const uint32_t hh = 16u * scale;
+      const uint32_t half_tile = 40u * scale;
+      const uint32_t fill_px = scale >> 1u;
+      const uint32_t kOverhang = 0xFF00FF00u;
+
+      std::vector<uint32_t> src_pixels(size_t(hw) * hh, 0u);
+      auto valid_px = [&](uint32_t x, uint32_t y) -> uint32_t {
+        return ((x * 3u + 17u) & 0xFFu) | (((y * 9u + 31u) & 0xFFu) << 8) |
+               (((x + y * 2u) & 0xFFu) << 16) | (0xFFu << 24);
+      };
+      for (uint32_t y = 0; y < hh; ++y) {
+        for (uint32_t x = 0; x < hw; ++x) {
+          const bool overhang = (x % half_tile) < fill_px || y < fill_px;
+          src_pixels[size_t(y) * hw + x] =
+              overhang ? kOverhang : valid_px(x, y);
+        }
+      }
+      MTLTextureDescriptor* td = [[MTLTextureDescriptor alloc] init];
+      td.textureType = MTLTextureType2D;
+      td.pixelFormat = MTLPixelFormatRGBA8Unorm;
+      td.width = hw;
+      td.height = hh;
+      td.storageMode = MTLStorageModeShared;
+      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      id<MTLTexture> src_tex = [msl.device newTextureWithDescriptor:td];
+      id<MTLTexture> dst_tex = [msl.device newTextureWithDescriptor:td];
+      REQUIRE(src_tex != nil);
+      REQUIRE(dst_tex != nil);
+      [src_tex replaceRegion:MTLRegionMake2D(0, 0, hw, hh)
+                 mipmapLevel:0
+                   withBytes:src_pixels.data()
+                 bytesPerRow:hw * 4u];
+
+      struct DirectParams {
+        uint32_t dst_base, dst_pitch, dst_msaa;
+        uint32_t src_base, src_pitch, src_msaa;
+        uint32_t start_tiles, end_tiles;
+        uint32_t format, fmt_log2;
+        uint32_t src_fill_axes;
+      } dp{0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 7u};
+
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      MTLRenderPassDescriptor* rp =
+          [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = dst_tex;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+      id<MTLRenderCommandEncoder> enc =
+          [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso];
+      [enc setFragmentTexture:src_tex atIndex:0];
+      [enc setFragmentBytes:&dp length:sizeof(dp) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+
+      std::vector<uint32_t> out(size_t(hw) * hh, 0u);
+      [dst_tex getBytes:out.data()
+            bytesPerRow:hw * 4u
+             fromRegion:MTLRegionMake2D(0, 0, hw, hh)
+            mipmapLevel:0];
+      for (uint32_t y = 0; y < hh; ++y) {
+        const uint32_t ry = std::max(y, fill_px);
+        for (uint32_t x = 0; x < hw; ++x) {
+          uint32_t rx = std::max(x, fill_px);
+          if ((rx % half_tile) < fill_px) {
+            rx += fill_px - (rx % half_tile);
+          }
+          REQUIRE(out[size_t(y) * hw + x] == valid_px(rx, ry));
+        }
+      }
+    }
+
+    // 2) Verify resolve_canonical_depth_raw_rgba8_cs preserves packed D24S8
+    //    (depth + stencil) per host subpixel in RGBA8Unorm.
+    {
+      id<MTLFunction> fn = [msl.library
+          newFunctionWithName:@"resolve_canonical_depth_raw_rgba8_cs"];
+      REQUIRE(fn != nil);
+      NSError* err = nil;
+      id<MTLComputePipelineState> cps =
+          [msl.device newComputePipelineStateWithFunction:fn error:&err];
+      REQUIRE(cps != nil);
+
+      const uint32_t gw = 80u, gh = 16u;
+      const uint32_t hw = gw * scale, hh = gh * scale;
+      const uint32_t words = hw * hh;
+      std::vector<uint32_t> canonical(words, 0u);
+      auto expected_word = [&](uint32_t hx, uint32_t hy) -> uint32_t {
+        uint32_t d24 = ((hx * 4093u + hy * 131u) ^ 0x5A3C19u) & 0xFFFFFFu;
+        uint32_t sten = (hx * 7u + hy * 13u) & 0xFFu;
+        return (d24 << 8u) | sten;
+      };
+      for (uint32_t hy = 0; hy < hh; ++hy) {
+        for (uint32_t hx = 0; hx < hw; ++hx) {
+          uint32_t off = ScaledEdramOffsetBytes(hx, hy, 0u, 1u, 0u, true, 0u,
+                                                0u, scale, scale) >>
+                         2u;
+          canonical[off] = expected_word(hx, hy);
+        }
+      }
+      id<MTLBuffer> cbuf =
+          [msl.device newBufferWithBytes:canonical.data()
+                                  length:words * sizeof(uint32_t)
+                                 options:MTLResourceStorageModeShared];
+      MTLTextureDescriptor* sd = [[MTLTextureDescriptor alloc] init];
+      sd.textureType = MTLTextureType2DArray;
+      sd.pixelFormat = MTLPixelFormatRGBA8Unorm;
+      sd.width = hw;
+      sd.height = hh;
+      sd.arrayLength = 1;
+      sd.storageMode = MTLStorageModeShared;
+      sd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+      id<MTLTexture> snap = [msl.device newTextureWithDescriptor:sd];
+      REQUIRE(snap != nil);
+
+      struct ResolveParams {
+        EdramSurfaceParams surface;
+        uint32_t source_x, source_y, dest_y, sample_select;
+        uint32_t color_format, dest_swap, dest_red_only;
+        float exp_bias_scale;
+        uint32_t width, height;
+        uint32_t dest_format, dest_bpp_log2, dest_endian, raw_copy;
+        uint32_t scatter_enable;
+        uint32_t dest_base, dest_pitch_aligned;
+        uint32_t dest_offset_x, dest_offset_y, dest_extent_bytes;
+        uint32_t dest_number, dest_int_bits, depth_pass_direction;
+        uint32_t fill_half_pixel_offset;
+        uint32_t scatter_unused[7];
+      } rp{{0u, 1u, 0u, 1u, 0u, words},
+           0u, 0u, 0u, 0u, 0u, 0u, 0u, 1.0f, gw, gh,
+           0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, {}};
+      const uint32_t origin[2] = {0u, 0u};
+
+      id<MTLCommandBuffer> cb = [msl.queue commandBuffer];
+      id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+      [ce setComputePipelineState:cps];
+      [ce setBuffer:cbuf offset:0 atIndex:0];
+      [ce setBytes:&rp length:sizeof(rp) atIndex:1];
+      [ce setBytes:origin length:sizeof(origin) atIndex:2];
+      [ce setTexture:snap atIndex:0];
+      [ce dispatchThreads:MTLSizeMake(hw, hh, 1)
+          threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+      [ce endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      REQUIRE(cb.status == MTLCommandBufferStatusCompleted);
+
+      std::vector<uint32_t> out(size_t(hw) * hh, 0u);
+      [snap getBytes:out.data()
+          bytesPerRow:hw * 4u
+        bytesPerImage:hw * hh * 4u
+           fromRegion:MTLRegionMake2D(0, 0, hw, hh)
+          mipmapLevel:0
+                slice:0];
+      for (uint32_t hy = 0; hy < hh; ++hy) {
+        for (uint32_t hx = 0; hx < hw; ++hx) {
+          REQUIRE(out[size_t(hy) * hw + hx] == expected_word(hx, hy));
+        }
+      }
+    }
   }
 }
 

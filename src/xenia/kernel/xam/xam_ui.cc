@@ -10,10 +10,12 @@
 #include "xenia/kernel/xam/xam_ui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <chrono>
 #include <cstdlib>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -44,14 +46,21 @@ DEFINE_bool(storage_selection_dialog, false,
             "Show storage device selection dialog when the game requests it.",
             "UI");
 
-DEFINE_bool(device_selector_complete_immediately, true,
+DEFINE_bool(device_selector_complete_immediately, false,
             "When no storage device dialog is shown (headless, or "
-            "storage_selection_dialog off), complete XamShowDeviceSelectorUI "
-            "before it returns, the way a console with one storage device "
-            "does. Titles that check the request once, right after the call "
-            "(Supreme Commander 2), otherwise see it still pending and never "
-            "get a device. false restores the deferred completion.",
+            "storage_selection_dialog off), pick the device and complete "
+            "XamShowDeviceSelectorUI before the call returns. Off (default) "
+            "completes the request a moment later, as xenia-canary does: "
+            "titles that mark the request pending only when the call returns "
+            "with the device still unset (Surf's Up) never move on if it is "
+            "already chosen. A few titles read the result once, right after "
+            "the call (Supreme Commander 2), and turn this on in their "
+            "built-in game config.",
             "UI");
+// 2026-11-30: default on -> off (deferred completion, as in 1.0 and
+// xenia-canary). Surf's Up's Create Game hung on the immediate answer;
+// Supreme Commander 2 keeps it through game_configs/535107E3.config.toml.
+UPDATE_from_bool(device_selector_complete_immediately, 2026, 11, 30, 4, true);
 
 DEFINE_transient_string(headless_keyboard_text, "",
               "With headless, the text the on-screen keyboard returns when the "
@@ -82,12 +91,39 @@ namespace xam {
 //
 // We deliberately delay the XN_SYS_UI = false notification to give games time
 // to create a listener (if they're insane enough do this).
+// Monotonic generation for XAM system UI open/close transitions. Delayed
+// kXNotificationSystemUI(false) broadcasts capture the generation on open and
+// skip broadcasting if a follow-up dialog (e.g. Forza Horizon 2 opening
+// XamShowSigninUI immediately after XamShowMessageBoxUI's "SIGN IN") has
+// already opened before the 200 ms grace delay expires.
+static std::atomic<uint64_t> g_system_ui_generation{0};
+
+static uint64_t BroadcastSystemUIOpened() {
+  const uint64_t generation =
+      g_system_ui_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  return generation;
+}
+
+static void BroadcastSystemUIClosedIfCurrent(uint64_t generation) {
+  auto* ks = kernel_state();
+  if (!ks || !ks->xam_state()) {
+    return;
+  }
+  if (g_system_ui_generation.load(std::memory_order_acquire) != generation ||
+      ks->xam_state()->IsUIActive()) {
+    return;
+  }
+  ks->BroadcastNotification(kXNotificationSystemUI, false);
+}
+
 template <typename T>
 X_RESULT xeXamDispatchDialog(T* dialog,
                              std::function<X_RESULT(T*)> close_callback,
                              uint32_t overlapped) {
-  auto pre = []() {
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  auto generation = std::make_shared<std::atomic<uint64_t>>(0);
+  auto pre = [generation]() {
+    generation->store(BroadcastSystemUIOpened(), std::memory_order_release);
   };
   auto run = [dialog, close_callback]() -> X_RESULT {
     X_RESULT result;
@@ -107,10 +143,11 @@ X_RESULT xeXamDispatchDialog(T* dialog,
     // dialog should be deleted at this point!
     return result;
   };
-  auto post = []() {
-    std::jthread t([] {
+  auto post = [generation]() {
+    const uint64_t gen = generation->load(std::memory_order_acquire);
+    std::jthread t([gen] {
       xe::threading::Sleep(kUIDelayMillis);
-      kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+      BroadcastSystemUIClosedIfCurrent(gen);
     });
     t.detach();
   };
@@ -129,8 +166,9 @@ template <typename T>
 X_RESULT xeXamDispatchDialogEx(
     T* dialog, std::function<X_RESULT(T*, uint32_t&, uint32_t&)> close_callback,
     uint32_t overlapped) {
-  auto pre = []() {
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  auto generation = std::make_shared<std::atomic<uint64_t>>(0);
+  auto pre = [generation]() {
+    generation->store(BroadcastSystemUIOpened(), std::memory_order_release);
   };
   auto run = [dialog, close_callback](uint32_t& extended_error,
                                       uint32_t& length) -> X_RESULT {
@@ -151,9 +189,10 @@ X_RESULT xeXamDispatchDialogEx(
     // dialog should be deleted at this point!
     return result;
   };
-  auto post = []() {
+  auto post = [generation]() {
+    const uint64_t gen = generation->load(std::memory_order_acquire);
     xe::threading::Sleep(kUIDelayMillis);
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+    BroadcastSystemUIClosedIfCurrent(gen);
   };
   if (!overlapped) {
     pre();
@@ -170,14 +209,16 @@ X_RESULT xeXamDispatchDialogEx(
 
 X_RESULT xeXamDispatchHeadless(std::function<X_RESULT()> run_callback,
                                uint32_t overlapped) {
-  auto pre = []() {
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  auto generation = std::make_shared<std::atomic<uint64_t>>(0);
+  auto pre = [generation]() {
+    generation->store(BroadcastSystemUIOpened(), std::memory_order_release);
     xe::threading::Sleep(std::chrono::milliseconds(25));
   };
-  auto post = []() {
-    std::jthread t([]() {
+  auto post = [generation]() {
+    const uint64_t gen = generation->load(std::memory_order_acquire);
+    std::jthread t([gen]() {
       xe::threading::Sleep(kUIDelayMillis);
-      kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+      BroadcastSystemUIClosedIfCurrent(gen);
     });
 
     t.detach();
@@ -197,12 +238,14 @@ X_RESULT xeXamDispatchHeadless(std::function<X_RESULT()> run_callback,
 X_RESULT xeXamDispatchHeadlessEx(
     std::function<X_RESULT(uint32_t&, uint32_t&)> run_callback,
     uint32_t overlapped) {
-  auto pre = []() {
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  auto generation = std::make_shared<std::atomic<uint64_t>>(0);
+  auto pre = [generation]() {
+    generation->store(BroadcastSystemUIOpened(), std::memory_order_release);
   };
-  auto post = []() {
+  auto post = [generation]() {
+    const uint64_t gen = generation->load(std::memory_order_acquire);
     xe::threading::Sleep(kUIDelayMillis);
-    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+    BroadcastSystemUIClosedIfCurrent(gen);
   };
   if (!overlapped) {
     pre();
@@ -221,18 +264,18 @@ X_RESULT xeXamDispatchHeadlessEx(
 template <typename T>
 X_RESULT xeXamDispatchDialogAsync(T* dialog,
                                   std::function<void(T*)> close_callback) {
-  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  const uint64_t gen = BroadcastSystemUIOpened();
   // Important to pass captured vars by value here since we return from this
   // without waiting for the dialog to close so the original local vars will be
   // destroyed.
-  dialog->set_close_callback([dialog, close_callback]() {
+  dialog->set_close_callback([dialog, close_callback, gen]() {
     close_callback(dialog);
 
     kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
 
-    auto run = []() -> void {
+    auto run = [gen]() -> void {
       xe::threading::Sleep(kUIDelayMillis);
-      kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+      BroadcastSystemUIClosedIfCurrent(gen);
     };
 
     std::thread thread(run);
@@ -243,17 +286,17 @@ X_RESULT xeXamDispatchDialogAsync(T* dialog,
 }
 
 X_RESULT xeXamDispatchHeadlessAsync(std::function<void()> run_callback) {
-  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  const uint64_t gen = BroadcastSystemUIOpened();
 
   auto display_window = kernel_state()->emulator()->display_window();
-  display_window->app_context().CallInUIThread([run_callback]() {
+  display_window->app_context().CallInUIThread([run_callback, gen]() {
     run_callback();
 
     kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
 
-    auto run = []() -> void {
+    auto run = [gen]() -> void {
       xe::threading::Sleep(kUIDelayMillis);
-      kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+      BroadcastSystemUIClosedIfCurrent(gen);
     };
 
     std::thread thread(run);
@@ -667,12 +710,13 @@ dword_result_t XamShowDeviceSelectorUI_entry(
   if (cvars::headless || !cvars::storage_selection_dialog) {
     // Default to the first storage device (HDD) if headless.
     if (cvars::device_selector_complete_immediately) {
-      // No UI is shown, so nothing is left to wait for: XAM picks the device
-      // and completes the request before returning, as it does on a console
-      // with a single storage device. Supreme Commander 2 calls this from a
-      // short-lived thread that reads the overlapped result once, right
-      // after the call; a deferred completion leaves its picker "pending"
-      // forever and the "select a storage device" prompt loops.
+      // Opt-in (game config): pick the device and complete the request
+      // before returning. Supreme Commander 2 calls this from a short-lived
+      // thread that reads the overlapped result once, right after the call;
+      // a deferred completion leaves its picker "pending" forever and the
+      // "select a storage device" prompt loops. Off by default because other
+      // titles (Surf's Up) only poll a request that came back IO_PENDING with
+      // the device id still unset.
       X_RESULT result = X_ERROR_CANCELLED;
       if (!devices.empty()) {
         *device_id_ptr = static_cast<uint32_t>(devices.front()->device_id);
@@ -694,6 +738,11 @@ dword_result_t XamShowDeviceSelectorUI_entry(
       }).detach();
       return X_ERROR_IO_PENDING;
     }
+    XELOGI(
+        "XamShowDeviceSelectorUI: no dialog; content_type={:08X} "
+        "flags={:08X} -> device {:08X}, completed later",
+        uint32_t(content_type), uint32_t(content_flags),
+        devices.empty() ? 0u : uint32_t(devices.front()->device_id));
     return xeXamDispatchHeadless(
         [device_id_ptr, devices]() -> X_RESULT {
           if (devices.empty()) {

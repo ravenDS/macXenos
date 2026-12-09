@@ -65,6 +65,11 @@ class BladesModel {
   // The action a kCloseThen result runs once Preferences has closed.
   std::function<void()> TakeDeferred() { return std::move(deferred_); }
 
+  // True when a startup-only setting (e.g. draw_resolution_scale_x/y, gpu,
+  // hid, apu) has changed since the first Preferences snapshot of this process,
+  // so launching a title needs a process re-exec to pick it up.
+  bool HasRestartRequiredSettingChanges() const;
+
  private:
   // The games the signed-in profiles have played: their title IDs by
   // lower-case name (for history recorded before IDs were kept) and the first
@@ -85,6 +90,8 @@ class BladesModel {
   PlayedTitles CollectPlayedTitles();
   void WriteTitles(StateWriter& w, const PlayedTitles& played);
   void WriteMusicPlayer(StateWriter& w);
+  void WriteAudioOutputs(StateWriter& w);
+  void WriteAudioInputs(StateWriter& w);
   void WriteProfiles(StateWriter& w);
   void WriteAchievementEditor(StateWriter& w);
   void WriteInstalledContent(StateWriter& w);
@@ -102,6 +109,8 @@ class BladesModel {
   void WriteApp(StateWriter& w);
 
   std::string ControllersFingerprint();
+  std::string AudioOutputsFingerprint();
+  std::string AudioInputsFingerprint();
 
   // A profile's games, gamerscore and achievements, as its gamercard shows
   // them. Read from the profile while it is signed in, and remembered
@@ -172,6 +181,8 @@ class BladesModel {
   std::string capturing_output_;
   int capturing_slot_ = -1;
   std::string last_controllers_;
+  std::string last_audio_outputs_;
+  std::string last_audio_inputs_;
   std::function<void()> deferred_;
 };
 

@@ -88,6 +88,18 @@ export type MusicPlayer = {
   volume: number;
 };
 
+export type AudioOutput = {
+  name: string;
+  isDefault: boolean;
+};
+
+export type AudioInput = {
+  name: string;
+  channels: number;
+  isDefault: boolean;
+  isUsbMic: boolean;
+};
+
 export type Profile = {
   /** 16 hex digits; too wide for a JavaScript number. */
   xuid: string;
@@ -355,6 +367,8 @@ export type NativeState = {
   allGames: RecentTitle[];
   gameFolders: GameFolders;
   musicPlayer: MusicPlayer;
+  audioOutputs: AudioOutput[];
+  audioInputs: AudioInput[];
   profiles: Profile[];
   /** The achievement editor, or null while it is closed. */
   achievementEditor: AchievementEditor | null;
@@ -567,6 +581,8 @@ function emptyState(): NativeState {
     allGames: [],
     gameFolders: { folders: [], scanning: false, found: 0, checked: 0, total: 0 },
     musicPlayer: { available: false, state: "idle", volume: 1 },
+    audioOutputs: [],
+    audioInputs: [],
     profiles: [],
     achievementEditor: null,
     installedContent: null,

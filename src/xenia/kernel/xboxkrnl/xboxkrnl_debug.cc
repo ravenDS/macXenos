@@ -8,6 +8,7 @@
  */
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 #include "xenia/base/debugging.h"
@@ -29,9 +30,29 @@ namespace xe {
 namespace kernel {
 namespace xboxkrnl {
 
-void DbgBreakPoint_entry() {
-  // With no debugger attached the trap ends the process; leave a line.
-  XELOGE("DbgBreakPoint called by the guest");
+void DbgBreakPoint_entry(const ppc_context_t& ctx) {
+  // With no debugger attached the trap ends the process; leave a line that
+  // names the caller. A game's assert usually calls this right after the
+  // failed check, so lr and the return chain find the check.
+  auto* memory = kernel_memory();
+  std::string chain;
+  uint32_t sp = uint32_t(ctx->r[1]);
+  for (int i = 0; i < 12 && sp && memory->LookupHeap(sp); ++i) {
+    const uint32_t next =
+        xe::load_and_swap<uint32_t>(memory->TranslateVirtual(sp));
+    if (!next || next <= sp || next - sp > 0x100000 ||
+        !memory->LookupHeap(next - 8)) {
+      break;
+    }
+    chain += fmt::format(" {:08X}", xe::load_and_swap<uint32_t>(
+                                        memory->TranslateVirtual(next - 8)));
+    sp = next;
+  }
+  XELOGE(
+      "DbgBreakPoint called by the guest: lr {:08X} r1 {:08X} r3 {:08X} "
+      "r30 {:08X} r31 {:08X}, return chain:{}",
+      uint32_t(ctx->lr), uint32_t(ctx->r[1]), uint32_t(ctx->r[3]),
+      uint32_t(ctx->r[30]), uint32_t(ctx->r[31]), chain);
   xe::FlushLog();
   xe::debugging::Break();
 }
@@ -50,8 +71,16 @@ void HandleSetThreadName(pointer_t<X_EXCEPTION_RECORD> record) {
   // SetThreadName. FFS.
   // https://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
 
-  // TODO(benvanik): check record->number_parameters to make sure it's a
-  // correct size.
+  // Flags isn't read, so only the words up to it are needed.
+  constexpr uint32_t kRequiredParameters =
+      offsetof(X_THREADNAME_INFO, flags) / sizeof(uint32_t);
+
+  if (record->number_parameters < kRequiredParameters) {
+    XELOGW("SetThreadName called with {} parameters",
+           static_cast<uint32_t>(record->number_parameters));
+    return;
+  }
+
   auto thread_info =
       reinterpret_cast<X_THREADNAME_INFO*>(&record->exception_information[0]);
 

@@ -207,6 +207,9 @@ class XObject {
 
   void RetainHandle();
   bool ReleaseHandle();
+  // Copies the counts into the object header, when the object has one of
+  // its own from CreateNative.
+  void SetNativeCounts(int32_t pointer_count, int32_t handle_count);
   void Retain();
   void Release();
   X_STATUS Delete();
@@ -260,6 +263,9 @@ class XObject {
   // Called before a wait on this object: brings the host wait handle in line
   // with state the guest keeps in its own memory (see XEvent).
   virtual void SyncGuestStateBeforeWait() {}
+  // Called around SignalAndWait when this object is the signal target.
+  virtual void SyncGuestStateBeforeSignal() {}
+  virtual void SyncGuestStateAfterSignal() {}
 
   // Creates the kernel object for guest code to use. Typically not needed.
   uint8_t* CreateNative(uint32_t size);

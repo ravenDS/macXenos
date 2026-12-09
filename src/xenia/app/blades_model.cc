@@ -39,7 +39,11 @@
 #include "xenia/app/gamer_pictures_mac.h"
 #include "xenia/ui/updater_mac.h"
 #endif
+#include "xenia/apu/audio_input_device.h"
 #include "xenia/apu/audio_media_player.h"
+#include "xenia/apu/audio_system.h"
+#include "xenia/apu/sdl/sdl_audio_driver.h"
+#include "xenia/apu/sdl/sdl_audio_input.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/filesystem.h"
@@ -515,6 +519,58 @@ void BladesModel::WriteSettings(StateWriter& w) {
   w.EndObject();
 }
 
+bool BladesModel::HasRestartRequiredSettingChanges() const {
+  if (baseline_.empty() || !cvar::ConfigVars) {
+    return false;
+  }
+  // Kept in sync with NEXT_LAUNCH in blades_ui/src/ui/settings-controls.tsx.
+  static const char* const kRestartSettings[] = {
+      "gpu",
+      "vsync",
+      "framerate_limit",
+      "draw_resolution_scale_x",
+      "draw_resolution_scale_y",
+      "anisotropic_override",
+      "fullscreen",
+      "window_guest_resolution_mode",
+      "metal_msaa_clear_fold",
+      "metal_memexport_raster_mode",
+      "metal_stencil_export",
+      "metal_resolve_span_coalesce",
+      "metal_raster_sync_skip",
+      "metal_raster_mark_skip",
+      "metal_fsr_half_precision",
+      "mvk_config_defaults",
+      "apu",
+      "audio_output_device",
+      "mic_input_device",
+      "mic_input_device_2",
+      "hid",
+      "xma_decoder",
+      "use_dedicated_xma_thread",
+      "apu_max_queued_frames",
+      "enable_xmp",
+      "guest_thread_qos",
+      "guest_thread_qos_class",
+      "ignore_thread_priorities",
+      "ignore_thread_affinities",
+      "ignore_trap_instructions",
+      "disable_context_promotion",
+  };
+  for (const char* name : kRestartSettings) {
+    auto base_it = baseline_.find(name);
+    if (base_it == baseline_.end()) {
+      continue;
+    }
+    auto var_it = cvar::ConfigVars->find(name);
+    if (var_it != cvar::ConfigVars->end() &&
+        var_it->second->config_value() != base_it->second) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void BladesModel::WriteControllers(StateWriter& w) {
   Emulator* emulator = window_.emulator();
   // Controllers, their remapping, and the controller hotkeys.
@@ -886,6 +942,46 @@ void BladesModel::WriteMusicPlayer(StateWriter& w) {
   w.Key("volume");
   w.Double(player ? double(player->GetVolume()->load()) : 1.0);
   w.EndObject();
+}
+
+void BladesModel::WriteAudioOutputs(StateWriter& w) {
+  std::vector<apu::sdl::AudioOutputDeviceInfo> outputs =
+      apu::sdl::EnumerateSDLAudioOutputDevices();
+  w.Key("audioOutputs");
+  w.StartArray();
+  for (const auto& output : outputs) {
+    w.StartObject();
+    w.Key("name");
+    w.String(output.name.c_str());
+    w.Key("isDefault");
+    w.Bool(output.is_default);
+    w.EndObject();
+  }
+  w.EndArray();
+}
+
+void BladesModel::WriteAudioInputs(StateWriter& w) {
+  Emulator* emulator = window_.emulator();
+  apu::AudioSystem* audio = emulator ? emulator->audio_system() : nullptr;
+  std::vector<apu::AudioInputDeviceInfo> inputs =
+      (audio && audio->name() == "SDL")
+          ? audio->EnumerateInputDevices()
+          : apu::sdl::EnumerateSDLAudioInputDevices();
+  w.Key("audioInputs");
+  w.StartArray();
+  for (const auto& input : inputs) {
+    w.StartObject();
+    w.Key("name");
+    w.String(input.name.c_str());
+    w.Key("channels");
+    w.Uint(input.channels);
+    w.Key("isDefault");
+    w.Bool(input.is_default);
+    w.Key("isUsbMic");
+    w.Bool(input.is_usb_mic);
+    w.EndObject();
+  }
+  w.EndArray();
 }
 
 void BladesModel::WriteProfiles(StateWriter& w) {
@@ -1814,6 +1910,8 @@ std::string BladesModel::BuildStateJson() {
   WriteConsole(w);
   WriteTitles(w, CollectPlayedTitles());
   WriteMusicPlayer(w);
+  WriteAudioOutputs(w);
+  WriteAudioInputs(w);
   WriteProfiles(w);
   WriteAchievementEditor(w);
   WriteInstalledContent(w);
@@ -1822,6 +1920,8 @@ std::string BladesModel::BuildStateJson() {
   WriteApp(w);
   w.EndObject();
   last_controllers_ = ControllersFingerprint();
+  last_audio_outputs_ = AudioOutputsFingerprint();
+  last_audio_inputs_ = AudioInputsFingerprint();
   std::string json = buffer.GetString();
   // XE_BLADES_STATE_DUMP=<file>: keep the latest state the page was given,
   // to compare two builds' output or to capture the real app's state as a
@@ -2329,7 +2429,12 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
     if (op == "profileCreate") {
       const std::string gamertag = string_member("gamertag");
       if (kernel::xam::ProfileManager::IsGamertagValid(gamertag)) {
-        profiles->CreateProfile(gamertag, false);
+        // Auto-sign into Player 1 when slot 0 is empty (especially first-run
+        // profile creation, matching CreateProfileUI's autologin).
+        const bool autologin = !profiles->GetProfile(uint8_t(0));
+        if (profiles->CreateProfile(gamertag, autologin) && autologin) {
+          config::SaveConfig();
+        }
       }
     } else if (!account) {
       XELOGW("Blades: no profile {}", xuid_text);
@@ -2345,12 +2450,14 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
             profiles->Logout(uint8_t(slot));
           }
           profiles->Login(xuid, uint8_t(slot));
+          config::SaveConfig();
         }
       }
     } else if (op == "profileSignOut") {
       const uint8_t current = profiles->GetUserIndexAssignedToProfile(xuid);
       if (current < XUserMaxUserCount) {
         profiles->Logout(current);
+        config::SaveConfig();
       }
     } else if (op == "profileRename") {
       const std::string gamertag = string_member("gamertag");
@@ -2374,6 +2481,7 @@ BladesModel::Result BladesModel::HandleMessage(const std::string& json) {
         const uint8_t current = profiles->GetUserIndexAssignedToProfile(xuid);
         if (current < XUserMaxUserCount) {
           profiles->Logout(current);
+          config::SaveConfig();
         }
         profiles->DeleteProfile(xuid);
       }
@@ -2565,6 +2673,35 @@ std::string BladesModel::ControllersFingerprint() {
   return out;
 }
 
+std::string BladesModel::AudioOutputsFingerprint() {
+  std::vector<apu::sdl::AudioOutputDeviceInfo> outputs =
+      apu::sdl::EnumerateSDLAudioOutputDevices();
+  std::string out;
+  for (const auto& output : outputs) {
+    out += output.name;
+    out.push_back(output.is_default ? 'D' : 'd');
+    out.push_back('|');
+  }
+  return out;
+}
+
+std::string BladesModel::AudioInputsFingerprint() {
+  Emulator* emulator = window_.emulator();
+  apu::AudioSystem* audio = emulator ? emulator->audio_system() : nullptr;
+  std::vector<apu::AudioInputDeviceInfo> inputs =
+      (audio && audio->name() == "SDL")
+          ? audio->EnumerateInputDevices()
+          : apu::sdl::EnumerateSDLAudioInputDevices();
+  std::string out;
+  for (const auto& input : inputs) {
+    out += input.name;
+    out.push_back(input.is_default ? 'D' : 'd');
+    out.push_back(input.is_usb_mic ? 'U' : 'u');
+    out.push_back('|');
+  }
+  return out;
+}
+
 bool BladesModel::Poll() {
   Emulator* emulator = window_.emulator();
   hid::InputSystem* input = emulator ? emulator->input_system() : nullptr;
@@ -2617,6 +2754,12 @@ bool BladesModel::Poll() {
         }
       }
     }
+  }
+  if (AudioOutputsFingerprint() != last_audio_outputs_) {
+    push = true;
+  }
+  if (AudioInputsFingerprint() != last_audio_inputs_) {
+    push = true;
   }
 #if XE_PLATFORM_MAC
   // A gamer-picture download moving on (or turning to installing).

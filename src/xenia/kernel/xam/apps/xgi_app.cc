@@ -14,9 +14,25 @@
 #include "xenia/base/logging.h"
 #include "xenia/kernel/xam/xam_private.h"
 
+#include <algorithm>
 #include <random>
 
 DECLARE_bool(xnet_resolve_own_address);
+
+DEFINE_bool(xgi_session_modify, true,
+            "XSessionModify (XGI message 0x000B0018) succeeds. Left 4 Dead 2 "
+            "sends it on both sides right after creating its System Link "
+            "session. false restores the old behaviour: the message is "
+            "unimplemented and fails.",
+            "Network");
+
+DEFINE_bool(xgi_read_stats_empty_results, true,
+            "XUserReadStats (XGI message 0x000B0021), which fails without "
+            "Xbox LIVE, also leaves the title's results buffer empty (no "
+            "views). Left 4 Dead 2 parses it anyway; stale contents kept "
+            "Survival on its loading screen after another map. false: the "
+            "buffer is left as it was.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -109,6 +125,20 @@ struct XUSER_ANID {
 };
 
 XgiApp::XgiApp(KernelState* kernel_state) : App(kernel_state, 0xFB) {}
+
+// The XUIDs of a session join or leave, for the log.
+std::string XgiApp::SessionXuidsText(uint32_t xuids_ptr, uint32_t count) {
+  std::string text;
+  if (!xuids_ptr) {
+    return text;
+  }
+  const uint8_t* xuids = memory_->TranslateVirtual<const uint8_t*>(xuids_ptr);
+  for (uint32_t i = 0; i < std::min<uint32_t>(count, 16); ++i) {
+    text += fmt::format("{}{:016X}", i ? " " : "",
+                        xe::load_and_swap<uint64_t>(xuids + i * 8));
+  }
+  return text;
+}
 
 // http://mb.mirage.org/bugzilla/xliveless/main.c
 
@@ -257,6 +287,13 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         XELOGD("XGISessionCreateImpl: host session id {:016X}",
                xe::load_and_swap<uint64_t>(info));
       }
+      // A console registers the session's key exchange key with XNet: the
+      // host's own (above) or, for a joiner, the host's from the session
+      // info the title passes in.
+      if (session_info_ptr) {
+        XNetNoteSessionKey(
+            memory_->TranslateVirtual<uint8_t*>(session_info_ptr));
+      }
 
       // Keep what the session was created with for XSessionModify and
       // XSessionGetDetails.
@@ -277,23 +314,32 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           session->DeleteSession();
         }
       }
+      XNetForgetSessionKey();
       return X_STATUS_SUCCESS;
     }
     case 0x000B0012: {
-      // XSessionJoinLocal and XSessionJoinRemote. Local users join by index;
-      // without indices remote users join by XUID.
-      assert_true(buffer_length == 0x14);
-      uint32_t session_ptr = xe::load_and_swap<uint32_t>(buffer + 0x0);
-      uint32_t user_count = xe::load_and_swap<uint32_t>(buffer + 0x4);
-      uint32_t xuid_array = xe::load_and_swap<uint32_t>(buffer + 0x8);
-      uint32_t user_index_array = xe::load_and_swap<uint32_t>(buffer + 0xC);
-      uint32_t private_slots_array = xe::load_and_swap<uint32_t>(buffer + 0x10);
-
-      XELOGD("XGISessionJoin({:08X}, {}, {:08X}, {:08X}, {:08X})", session_ptr,
-             user_count, xuid_array, user_index_array, private_slots_array);
-      if (auto session = XSession::FromGuest(kernel_state_, session_ptr)) {
-        session->Join(user_count, xuid_array, user_index_array,
-                      private_slots_array);
+      // XSessionJoinLocal passes user indices, XSessionJoinRemote XUIDs
+      // (the third field, which was read as an always-zero unknown). Local
+      // users join by index; without indices remote users join by XUID.
+      XSessionMembersRequest join;
+      if (!ParseXSessionMembers(buffer, buffer_length, &join)) {
+        XELOGE("XGISessionJoin: short buffer ({:X} bytes)", buffer_length);
+        return X_E_INVALIDARG;
+      }
+      if (join.remote()) {
+        XELOGD("XGISessionJoinRemote({:08X}, {}, xuids {:08X}: {}, private "
+               "{:08X})",
+               join.session_ptr, join.count, join.xuid_array_ptr,
+               SessionXuidsText(join.xuid_array_ptr, join.count),
+               join.private_slot_array_ptr);
+      } else {
+        XELOGD("XGISessionJoinLocal({:08X}, {}, {:08X}, {:08X}, {:08X})",
+               join.session_ptr, join.count, join.xuid_array_ptr,
+               join.user_index_array_ptr, join.private_slot_array_ptr);
+      }
+      if (auto session = XSession::FromGuest(kernel_state_, join.session_ptr)) {
+        session->Join(join.count, join.xuid_array_ptr,
+                      join.user_index_array_ptr, join.private_slot_array_ptr);
       }
       return X_E_SUCCESS;
     }
@@ -303,19 +349,25 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // split-screen match; the X_E_FAIL an unhandled message returns stopped
       // it with "Error leaving session gameSession 0xcafedead 0x80004005"
       // (GitHub issue 14).
-      uint32_t session_ptr =
-          buffer_length >= 0x4 ? xe::load_and_swap<uint32_t>(buffer + 0x0) : 0;
-      uint32_t user_count =
-          buffer_length >= 0x8 ? xe::load_and_swap<uint32_t>(buffer + 0x4) : 0;
-      uint32_t xuid_array =
-          buffer_length >= 0xC ? xe::load_and_swap<uint32_t>(buffer + 0x8) : 0;
-      uint32_t user_index_array =
-          buffer_length >= 0x10 ? xe::load_and_swap<uint32_t>(buffer + 0xC) : 0;
-      XELOGD("XGISessionLeave({:08X}, {}, {:08X}, {:08X}), length {:X}",
-             session_ptr, user_count, xuid_array, user_index_array,
-             buffer_length);
-      if (auto session = XSession::FromGuest(kernel_state_, session_ptr)) {
-        session->Leave(user_count, xuid_array, user_index_array);
+      XSessionMembersRequest leave;
+      if (!ParseXSessionMembers(buffer, buffer_length, &leave)) {
+        // Nobody to take out of the session; the title carries on.
+        XELOGW("XGISessionLeave: short buffer ({:X} bytes)", buffer_length);
+        return X_E_SUCCESS;
+      }
+      if (leave.remote()) {
+        XELOGD("XGISessionLeaveRemote({:08X}, {}, xuids {:08X}: {})",
+               leave.session_ptr, leave.count, leave.xuid_array_ptr,
+               SessionXuidsText(leave.xuid_array_ptr, leave.count));
+      } else {
+        XELOGD("XGISessionLeaveLocal({:08X}, {}, {:08X}, {:08X})",
+               leave.session_ptr, leave.count, leave.xuid_array_ptr,
+               leave.user_index_array_ptr);
+      }
+      if (auto session =
+              XSession::FromGuest(kernel_state_, leave.session_ptr)) {
+        session->Leave(leave.count, leave.xuid_array_ptr,
+                       leave.user_index_array_ptr);
       }
       return X_E_SUCCESS;
     }
@@ -340,25 +392,33 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       return X_STATUS_SUCCESS;
     }
     case 0x000B0018: {
-      // XSessionModify. 415608C3 (title update 18) changes its lobby session
-      // while setting up a local match; the X_E_FAIL an unhandled message
-      // returns made it report "error modifying session" and drop the
+      // XSessionModify: new join and invite flags and slot counts. 415608C3
+      // (title update 18) changes its lobby session while setting up a local
+      // match, and Left 4 Dead 2 sends it on both sides right after creating
+      // its System Link session; the X_E_FAIL an unhandled message returns
+      // made 415608C3 report "error modifying session" and drop the
       // signed-in player from the lobby.
-      assert_true(!buffer_length || buffer_length == 0x10);
-      uint32_t session_ptr = xe::load_and_swap<uint32_t>(buffer + 0x0);
-      uint32_t flags = xe::load_and_swap<uint32_t>(buffer + 0x4);
-      uint32_t max_public_slots = xe::load_and_swap<uint32_t>(buffer + 0x8);
-      uint32_t max_private_slots = xe::load_and_swap<uint32_t>(buffer + 0xC);
-      XELOGD("XSessionModify({:08X}, {:08X}, {}, {})", session_ptr, flags,
-             max_public_slots, max_private_slots);
-      auto session = XSession::FromGuest(kernel_state_, session_ptr);
+      if (!cvars::xgi_session_modify) {
+        break;
+      }
+      XSessionModifyRequest modify;
+      if (!ParseXSessionModify(buffer, buffer_length, &modify)) {
+        XELOGE("XSessionModify: short buffer ({:X} bytes)", buffer_length);
+        return X_E_INVALIDARG;
+      }
+      XELOGD("XSessionModify({:08X}, flags {:08X}, {} public, {} private)",
+             modify.session_ptr, modify.flags, modify.max_public_slots,
+             modify.max_private_slots);
+      auto session = XSession::FromGuest(kernel_state_, modify.session_ptr);
       if (!session) {
         // Nothing to keep the change in, but a local session has nothing to
         // refuse it either.
-        XELOGW("XSessionModify: {:08X} is not a session object", session_ptr);
+        XELOGW("XSessionModify: {:08X} is not a session object",
+               modify.session_ptr);
         return X_E_SUCCESS;
       }
-      return session->Modify(flags, max_public_slots, max_private_slots);
+      return session->Modify(modify.flags, modify.max_public_slots,
+                             modify.max_private_slots);
     }
     case 0x000B001D: {
       // XSessionGetDetails: the session and the members that fit.
@@ -387,6 +447,28 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         xe::be<uint32_t> results_guest_address;
       }* data = reinterpret_cast<XUserReadStats*>(buffer);
 
+      // No Xbox LIVE here, so the read fails. Leave the caller's results
+      // buffer as an empty result (no views) rather than as whatever it held:
+      // titles allocate it uninitialized and may parse it whatever the read
+      // returned. Left 4 Dead 2's matchmaking does, on every Survival load,
+      // once the overlapped stops reading ERROR_IO_INCOMPLETE; with a reused
+      // heap block it walked freed-heap words as thousands of leaderboard
+      // rows and never finished loading (a fresh session's zeroed block hid
+      // it).
+      if (cvars::xgi_read_stats_empty_results && data &&
+          buffer_length >= sizeof(XUserReadStats)) {
+        const uint32_t results = data->results_guest_address;
+        const uint32_t results_size = data->results_size;
+        auto* heap = results ? memory_->LookupHeap(results) : nullptr;
+        if (heap && results_size && results_size <= 0x1000000 &&
+            heap == memory_->LookupHeap(results + results_size - 1)) {
+          memory_->Zero(results, results_size);
+          XELOGI("XUserReadStats: {} XUIDs, {} views; results {:08X} ({:X} "
+                 "bytes) left empty",
+                 data->xuids_count.get(), data->specs_count.get(), results,
+                 results_size);
+        }
+      }
       return 0x80151802;  // X_ONLINE_E_LOGON_NOT_LOGGED_ON
     }
     case 0x000B0036: {

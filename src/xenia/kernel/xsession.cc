@@ -32,12 +32,6 @@ namespace {
 constexpr uint32_t kContextGameType = 0x800A;
 constexpr uint32_t kContextGameMode = 0x800B;
 
-// The join and invite flags, which XSessionModify may change.
-constexpr uint32_t kModifiableFlags =
-    SessionFlags::INVITES_DISABLED | SessionFlags::JOIN_VIA_PRESENCE_DISABLED |
-    SessionFlags::JOIN_IN_PROGRESS_DISABLED |
-    SessionFlags::JOIN_VIA_PRESENCE_FRIENDS_ONLY;
-
 // XSESSION_MEMBER_FLAGS_PRIVATE_SLOT.
 constexpr uint32_t kMemberPrivateSlot = 1;
 
@@ -217,14 +211,14 @@ X_RESULT XSession::Modify(uint32_t flags, uint32_t max_public_slots,
     XELOGW("XSession: XSessionModify on a deleted session");
   }
   // A console takes only the join and invite flags from XSessionModify.
-  const uint32_t ignored = (flags ^ flags_) & ~kModifiableFlags;
+  const uint32_t ignored = (flags ^ flags_) & ~kSessionModifiableFlags;
   if (ignored) {
     XELOGW(
         "XSession: XSessionModify can't change flags {:08X} (created with "
         "{:08X}, asked for {:08X}); keeping them",
         ignored, flags_, flags);
   }
-  flags_ = (flags_ & ~kModifiableFlags) | (flags & kModifiableFlags);
+  flags_ = ModifiedSessionFlags(flags_, flags);
 
   const auto [used_public, used_private] = UsedSlots();
   if (max_public_slots < used_public || max_private_slots < used_private) {

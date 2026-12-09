@@ -32,6 +32,7 @@
 #include "xenia/debug/ui/debug_window.h"
 #include "xenia/emulator.h"
 #include "xenia/kernel/xam/xam_module.h"
+#include "xenia/kernel/xam/xnet_protocol.h"
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/window.h"
 #include "xenia/ui/window_listener.h"
@@ -149,6 +150,7 @@ DEFINE_bool(mount_memory_unit, false, "Enable memory unit (MU) mount",
             "Storage");
 
 DECLARE_bool(force_mount_devkit);
+DECLARE_bool(headless);
 
 DEFINE_transient_path(target, "",
                       "Specifies the target .xex or .iso to execute.",
@@ -178,6 +180,8 @@ DEFINE_transient_bool(portable, true,
 
 DECLARE_bool(debug);
 DECLARE_path(save_root);
+DECLARE_string(xnet_version_mismatch);
+DECLARE_int32(xnet_protocol_version_override);
 
 DEFINE_bool(discord, true, "Enable Discord rich presence", "General");
 
@@ -659,6 +663,30 @@ bool EmulatorApp::OnInitialize() {
   }
   cache_root = std::filesystem::absolute(cache_root);
   XELOGI("Host cache root: {}", cache_root);
+  // System Link between copies of macXenos: copies compare this in their
+  // hello (kernel/xam/xnet_protocol.h).
+  XELOGI("System Link networking protocol v{} ({}){}, version mismatch: {}",
+         kernel::xam::XNetAdvertisedProtocolVersion(),
+         kernel::xam::XNetLocalBuildName(),
+         kernel::xam::XNetAdvertisedProtocolVersion() ==
+                 kernel::xam::kXNetMacXenosProtocolVersion
+             ? ""
+         : !kernel::xam::XNetTitleIsolation() &&
+                 cvars::xnet_protocol_version_override < 0
+             ? " [--xnet_title_isolation=false: untagged, as v1]"
+             : " [--xnet_protocol_version_override]",
+         kernel::xam::XNetVersionPolicyName(
+             kernel::xam::XNetVersionMismatchPolicy()));
+  {
+    bool known_policy = true;
+    kernel::xam::ParseXNetVersionPolicy(cvars::xnet_version_mismatch,
+                                        &known_policy);
+    if (!known_policy) {
+      XELOGW("xnet_version_mismatch = \"{}\" is not \"warn\" or \"refuse\"; "
+             "using \"warn\"",
+             cvars::xnet_version_mismatch);
+    }
+  }
 
   if (cvars::discord) {
     discord::DiscordPresence::Initialize();
@@ -959,6 +987,19 @@ void EmulatorApp::EmulatorThread() {
       [this](bool initializing) {
         app_context().CallInUIThread([this, initializing]() {
           emulator_window_->SetInitializingShaderStorage(initializing);
+        });
+      });
+
+  emulator_->on_slow_disk.AddListener(
+      [this](double mb_per_sec, const std::string& storage_location) {
+        if (cvars::headless || !emulator_window_) {
+          return;
+        }
+        app_context().CallInUIThread([this, mb_per_sec, storage_location]() {
+          if (emulator_window_) {
+            emulator_window_->ShowSlowDiskNotification(mb_per_sec,
+                                                       storage_location);
+          }
         });
       });
 
