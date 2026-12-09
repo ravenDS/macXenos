@@ -61,6 +61,11 @@ DEFINE_bool(device_selector_complete_immediately, false,
 // xenia-canary). Surf's Up's Create Game hung on the immediate answer;
 // Supreme Commander 2 keeps it through game_configs/535107E3.config.toml.
 UPDATE_from_bool(device_selector_complete_immediately, 2026, 11, 30, 4, true);
+// Configs this fork saved before taking the change carry its last update date
+// then, 2026-12-05 00, past the entry above, so they would keep the immediate
+// answer: move them too. Upstream's own configs (2026-12-06 18) are past this
+// one and keep their value.
+UPDATE_from_bool(device_selector_complete_immediately, 2026, 12, 5, 1, true);
 
 DEFINE_transient_string(headless_keyboard_text, "",
               "With headless, the text the on-screen keyboard returns when the "
