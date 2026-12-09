@@ -5,7 +5,7 @@ import { buildBlades } from "./content/blades";
 import { useNative } from "./native";
 import { useLanguage } from "./i18n";
 import { BladeDeck } from "./ui/blade-deck";
-import { DashboardField } from "./ui/dashboard-field";
+import { DashboardBackdrop } from "./ui/dashboard-field";
 import { startGamepad } from "./ui/gamepad";
 import { usePreferences } from "./ui/preferences";
 import { SoundOffer } from "./ui/sound-offer";
@@ -18,10 +18,10 @@ function App() {
   const language = useLanguage();
   const { gameList } = usePreferences();
   const blades = useMemo(() => buildBlades(state, gameList), [state, language, gameList]);
-  if (!state.connected) return <DashboardField />;
+  if (!state.connected) return <DashboardBackdrop />;
   return (
     <>
-      <DashboardField />
+      <DashboardBackdrop />
       <BladeDeck blades={blades} />
       <SoundOffer />
       <UpdateOffer />

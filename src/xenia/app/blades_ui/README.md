@@ -199,9 +199,21 @@ every game (System > Game list).
 Graphics, Controller, Audio, CPU and Profiles carry the settings most people
 change, in player-facing words. System opens with the Dashboard's own look
 and sound (kept in the page's local storage), then the console's settings.
+System > Theme picks the theme, macXenos or Classic, and its style: Match my
+system, Day or Night. Classic keeps macXenos' layout and draws the blades as
+the 2005 dashboard did (`src/ui/classic-tab.tsx`, `src/styles/classic.css`):
+pale metal tabs with a dark outer edge, each throwing its shadow on the next,
+each label on a panel standing out of its tab, set lower and shaded deeper the
+further its blade lies from the open one; the open blade's tab brighter than
+the blade, glassy at its top and where it bends, running into it, and a
+sub-blade's tab drawn the same way; silver drums at the screen's edges; a
+deeper header, a glossy legend, glass on what can be selected, and the
+console's deeper Games green, Xbox LIVE orange and Media blue. At night every
+Classic surface takes Night's tint. Y switches between Day and Night in either
+theme.
 System > Color vision offers Off, Red–green, and Blue–yellow palettes. The
 accessible palettes use neutral surfaces, contrasting selection fills and focus outlines,
-and labeled cues in both day and night themes. The choice applies immediately
+and labeled cues in every theme and style. The choice applies immediately
 and persists across launches; Off restores the original palette. It affects
 the dashboard only, leaving game rendering and artwork unchanged.
 

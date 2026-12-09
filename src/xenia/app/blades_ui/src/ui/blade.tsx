@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { BladeMenu, MenuItem, Tray, TrayPill } from "./blade-menu";
 import { TabLabel } from "./tab-label";
-import { toggleTheme, useTheme } from "./theme";
+import { ClassicPanelArt, ClassicTabArt, ClassicTabLabel } from "./classic-tab";
+import { toggleTheme, useSkin, useTheme } from "./theme";
 import { send } from "../native";
 import { LegendStack } from "./legend";
 import { t } from "../i18n";
@@ -39,6 +40,8 @@ type BladeProps = {
  */
 export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
   const theme = useTheme();
+  // Classic draws its own tabs (classic-tab.tsx).
+  const classic = useSkin() === "classic";
   // While A has a pane's sub-menu open, the legend reads Back (B).
   const [submenu, setSubmenu] = useState(false);
   // X's label on the focused row, when X opens its pane's options.
@@ -69,6 +72,7 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
           aria-hidden="true"
         >
           <span className="blade-skin blade-skin--panel absolute inset-0" />
+          {classic ? <ClassicPanelArt id={blade.id} /> : null}
         </span>
       ) : null}
 
@@ -76,12 +80,19 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
         className="blade-shadow blade-shadow--tab pointer-events-none absolute inset-y-0 left-0 -z-10 w-[var(--tab-w)]"
         aria-hidden="true"
       >
-        <span className="blade-skin blade-skin--tab absolute inset-0" />
-        {/* The highlight sits inside a copy of the ribbon's clip, so it can
-            never hang past the ribbon's edge however the curve is tuned. */}
-        <span className="blade-ribbon absolute inset-0">
-          <span className="blade-skin blade-skin--gloss absolute inset-0" />
-        </span>
+        {classic ? (
+          <ClassicTabArt id={blade.id} side={side} depth={depth} />
+        ) : (
+          <>
+            <span className="blade-skin blade-skin--tab absolute inset-0" />
+            {/* The highlight sits inside a copy of the ribbon's clip, so it
+                can never hang past the ribbon's edge however the curve is
+                tuned. */}
+            <span className="blade-ribbon absolute inset-0">
+              <span className="blade-skin blade-skin--gloss absolute inset-0" />
+            </span>
+          </>
+        )}
       </span>
 
       <button
@@ -90,14 +101,18 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
         onClick={onOpen}
         aria-current={state === "open" ? "true" : undefined}
       >
-        <TabLabel id={blade.id} label={blade.label} side={side} />
+        {classic ? (
+          <ClassicTabLabel id={blade.id} label={blade.label} side={side} depth={depth} />
+        ) : (
+          <TabLabel id={blade.id} label={blade.label} side={side} />
+        )}
       </button>
 
       <div
         className="blade-inner grid min-w-0 flex-auto grid-rows-[auto_minmax(0,1fr)_auto_auto]"
         inert={state === "tab"}
       >
-        <header className="blade-head flex min-h-[clamp(64px,12.5dvh,128px)] items-end px-[var(--pad)] pb-[clamp(8px,1.6dvh,16px)]">
+        <header className="blade-head flex min-h-[clamp(64px,12.5dvh,128px)] items-end ps-[var(--pad-start,var(--pad))] pe-[var(--pad)] pb-[clamp(8px,1.6dvh,16px)]">
           <h2 className="m-0 text-[clamp(1.5rem,4.1dvh,2.6rem)] leading-none font-normal tracking-[0.01em]">
             {blade.title}
           </h2>
@@ -105,7 +120,7 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
 
         {/* A container, so content columns respond to the blade's own width
             rather than the viewport — the rails eat 300px or more. */}
-        <div className="blade-scroll @container flex min-h-0 flex-col overflow-y-auto px-[var(--pad)] pt-[clamp(8px,1.4dvh,14px)] pb-[clamp(8px,1.6dvh,16px)] text-[clamp(1.02rem,3dvh,1.7rem)] leading-[1.4] [overscroll-behavior:contain]">
+        <div className="blade-scroll @container flex min-h-0 flex-col overflow-y-auto ps-[var(--pad-start,var(--pad))] pe-[var(--pad)] pt-[clamp(8px,1.4dvh,14px)] pb-[clamp(8px,1.6dvh,16px)] text-[clamp(1.02rem,3dvh,1.7rem)] leading-[1.4] [overscroll-behavior:contain]">
           <BladeMenu
             bladeId={blade.id}
             items={blade.menu}
@@ -116,13 +131,13 @@ export function Blade({ blade, state, side, depth, onOpen }: BladeProps) {
           />
         </div>
 
-        <div className="px-[var(--pad)] pb-[clamp(10px,3.4dvh,28px)] text-[clamp(1.02rem,3dvh,1.7rem)] leading-[1.4]">
+        <div className="ps-[var(--pad-start,var(--pad))] pe-[var(--pad)] pb-[clamp(10px,3.4dvh,28px)] text-[clamp(1.02rem,3dvh,1.7rem)] leading-[1.4]">
           {blade.tray ? <TrayPill tray={blade.tray} /> : null}
         </div>
 
         {/* The controller legend, on the raised sheet the dashboard ended every
             blade with. Y is live here: it flips day and night. */}
-        <footer className="blade-legend flex min-h-[clamp(64px,16.5dvh,170px)] items-center justify-between gap-4 px-[var(--pad)] pt-[clamp(8px,1.6dvh,16px)] pb-[clamp(12px,3.4dvh,32px)] text-[clamp(0.9rem,2.6dvh,1.4rem)]">
+        <footer className="blade-legend flex min-h-[clamp(64px,16.5dvh,170px)] items-center justify-between gap-4 ps-[var(--pad-start,var(--pad))] pe-[var(--pad)] pt-[clamp(8px,1.6dvh,16px)] pb-[clamp(12px,3.4dvh,32px)] text-[clamp(0.9rem,2.6dvh,1.4rem)]">
           <span className="flex items-center gap-[clamp(14px,2vw,28px)]">
             <LegendStack
               side="left"

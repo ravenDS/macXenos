@@ -175,6 +175,42 @@ const tests = {
     expect(before && after && before !== after, `theme ${before} -> ${after}`);
   },
 
+  async "Classic is a theme of its own, kept on reload, with its own night"(page, base) {
+    await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const pick = (text) =>
+      `[...document.querySelectorAll('.blade[data-state=open] .menu-detail:not([hidden]) [role=radio]')].find(b => !b.closest('[inert]') && b.checkVisibility() && b.textContent === '${text}').click()`;
+    await page.open(base, "#system/theme");
+    await page.eval(pick("Classic"));
+    expect((await page.eval("document.documentElement.dataset.skin")) === "classic", "Classic did not apply");
+    expect((await page.eval("localStorage.getItem('macxenos-skin')")) === "classic", "Classic not saved");
+    await page.eval(pick("Day"));
+    await page.open(base, "#home");
+    expect((await page.eval("document.documentElement.dataset.skin")) === "classic", "Classic lost on reload");
+    expect((await page.eval("document.documentElement.dataset.theme")) === "light", "Day lost on reload");
+    // It draws its own tabs (classic-tab.tsx) in place of Day's skins, by
+    // day and by night: Y changes the style, not the theme.
+    const drawn = "!!document.querySelector('.blade[data-state=tab] .classic-tab path') && !document.querySelector('.blade-skin--tab')";
+    expect(await page.eval(drawn), "Classic's tabs not drawn");
+    await page.key("y");
+    expect((await page.eval("document.documentElement.dataset.theme")) === "dark", "Y did not go to Night");
+    expect((await page.eval("document.documentElement.dataset.skin")) === "classic", "Y left Classic");
+    expect(await page.eval(drawn), "Classic's tabs not drawn at night");
+    const label = await page.eval("document.querySelector('.blade[data-state=open] .legend-stack--left .legend-entry')?.textContent");
+    expect(label && label.includes("Day"), `Y reads ${label}`);
+    await page.key("y");
+    expect((await page.eval("document.documentElement.dataset.theme")) === "light", "Y did not come back to Day");
+    // macXenos takes its own blades back.
+    await page.open(base, "#system/theme");
+    await page.eval(pick("macXenos"));
+    expect(!(await page.eval("'skin' in document.documentElement.dataset")), "macXenos did not apply");
+    expect(
+      await page.eval("!!document.querySelector('.blade[data-state=tab] .blade-skin--tab') && !document.querySelector('.classic-tab')"),
+      "macXenos kept Classic's tabs"
+    );
+    await page.eval("localStorage.removeItem('macxenos-skin'); localStorage.removeItem('macxenos-theme')");
+    await page.call("Emulation.setFocusEmulationEnabled", { enabled: false });
+  },
+
   async "legends stack B over A"(page, base) {
     await page.open(base, "#graphics");
     const order = await page.eval(`(() => {

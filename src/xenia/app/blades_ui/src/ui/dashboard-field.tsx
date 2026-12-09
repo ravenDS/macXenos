@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useTheme, useTone } from "./theme";
+import { useSkin, useTheme, useTone } from "./theme";
 import { usePreferences } from "./preferences";
 
 const vertexShader = `
@@ -232,4 +232,12 @@ export function DashboardField() {
   }, []);
 
   return <canvas ref={canvasRef} className="dash-field" aria-hidden="true" />;
+}
+
+/**
+ * The field, except under Classic, whose drums are still metal by day and
+ * night (classic.css): nothing is drawn there, and nothing runs every frame.
+ */
+export function DashboardBackdrop() {
+  return useSkin() === "classic" ? null : <DashboardField />;
 }

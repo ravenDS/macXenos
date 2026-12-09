@@ -123,14 +123,19 @@ export function dashboard(state: NativeState): BladeDef {
     tone: "teal",
     menu: [
       {
+        // The look, then day or night for it: one row, two groups.
         id: "theme",
         label: t("pref.theme"),
         glyph: "theme",
-        value: <PreferenceValue pref="theme" />,
+        value: <PreferenceValue pref="skin" />,
         heading: t("dashboard.theme.heading"),
         detail: (
           <>
-            <p>{t("dashboard.theme.detail")}</p>
+            <p className="pref-group m-0">{t("pref.theme")}</p>
+            <p className="m-0">{t("dashboard.skin.detail")}</p>
+            <PreferenceOptions pref="skin" />
+            <p className="pref-group m-0">{t("pref.style")}</p>
+            <p className="m-0">{t("dashboard.theme.detail")}</p>
             <PreferenceOptions pref="theme" />
           </>
         )

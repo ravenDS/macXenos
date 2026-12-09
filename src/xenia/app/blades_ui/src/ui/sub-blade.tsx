@@ -12,6 +12,8 @@ import type { BladeTone } from "./blade";
 import { isDashboardKey } from "./keys";
 import { LegendStack, type LegendEntry } from "./legend";
 import { TabLabel } from "./tab-label";
+import { ClassicTabArt, ClassicTabLabel } from "./classic-tab";
+import { useSkin } from "./theme";
 import { playSound } from "./sound";
 
 /**
@@ -158,6 +160,8 @@ export function SubBlade({
   children
 }: SubBladeProps) {
   const open = useSubBladeOpen(id);
+  // Classic draws the tab as it draws the open blade's (classic-tab.tsx).
+  const classic = useSkin() === "classic";
   const { profiles } = useNative();
   const clock = useClock();
   const [focus, setFocusState] = useState(0);
@@ -380,20 +384,36 @@ export function SubBlade({
             the same curved label, built from the blades' own parts. It
             reads as the open blade's tab, mirrored when the sub-blade comes
             from the left (data-bend, as on the rails). It lies over the
-            sheet's header and legend bars, which run in under its curve. */}
+            sheet's header and legend bars, which run in under its curve.
+            Classic draws it as the open blade's tab, outer edge out. */}
         <span
           className="subblade-tab absolute inset-y-0"
           data-bend={side === "right" ? "left" : "right"}
           aria-hidden="true"
         >
           <span className="blade-shadow blade-shadow--tab pointer-events-none absolute inset-0">
-            <span className="blade-skin blade-skin--tab absolute inset-0" />
-            <span className="blade-ribbon absolute inset-0">
-              <span className="blade-skin blade-skin--gloss absolute inset-0" />
-            </span>
+            {classic ? (
+              <ClassicTabArt id={`sub-${id}`} side={side === "right" ? "center" : "right"} depth={0} />
+            ) : (
+              <>
+                <span className="blade-skin blade-skin--tab absolute inset-0" />
+                <span className="blade-ribbon absolute inset-0">
+                  <span className="blade-skin blade-skin--gloss absolute inset-0" />
+                </span>
+              </>
+            )}
           </span>
           <span className="blade-tab relative flex h-full items-start pt-[21.5dvh] pb-8 text-[clamp(1.05rem,3.2dvh,2.1rem)] font-normal tracking-[0.01em]">
-            <TabLabel id={`sub-${id}`} label={tabLabel ?? player?.gamertag ?? ""} side={side === "right" ? "center" : "right"} />
+            {classic ? (
+              <ClassicTabLabel
+                id={`sub-${id}`}
+                label={tabLabel ?? player?.gamertag ?? ""}
+                side={side === "right" ? "center" : "right"}
+                depth={0}
+              />
+            ) : (
+              <TabLabel id={`sub-${id}`} label={tabLabel ?? player?.gamertag ?? ""} side={side === "right" ? "center" : "right"} />
+            )}
           </span>
         </span>
       </section>

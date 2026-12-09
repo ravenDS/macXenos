@@ -5,6 +5,10 @@ import { announcePreference } from "./toast";
 
 export type Theme = "light" | "dark";
 
+/** The theme the blades are drawn in (Preferences' "skin"): macXenos' own,
+    or Classic (classic-tab.tsx), each by day or night. */
+export type Skin = "macxenos" | "classic";
+
 /**
  * Flips day and night, the Y button's job on the legend (and the Y key). It
  * fixes the theme to the opposite of what is showing, leaving "Match my
@@ -43,6 +47,29 @@ export function useTheme(): Theme {
   }, []);
 
   return theme;
+}
+
+/**
+ * Which theme the blades are drawn in, tracked the same way. Read at once
+ * rather than after the first paint, so a tab never shows a frame of the
+ * other theme's drawing as it mounts.
+ */
+export function useSkin(): Skin {
+  const read = (): Skin =>
+    document.documentElement.dataset.skin === "classic" ? "classic" : "macxenos";
+  const [skin, setSkin] = useState<Skin>(read);
+
+  useEffect(() => {
+    setSkin(read());
+    const observer = new MutationObserver(() => setSkin(read()));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-skin"]
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return skin;
 }
 
 /**

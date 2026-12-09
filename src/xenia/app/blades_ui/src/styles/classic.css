@@ -1,0 +1,383 @@
+/* ==========================================================================
+   Classic (System > Theme): the blades as the 2005 dashboard drew them, by
+   day or night (data-skin="classic" beside data-theme).
+   macXenos' layout, in the console's own materials: metal tabs with a dark
+   outer edge, their labels on panels standing out of the sheet (drawn by
+   ui/classic-tab.tsx), metal drums at the screen's edges, and on the open
+   blade a deeper header and a glossy legend. By day the tabs are pale
+   metal, the console's tones deeper and everything that can be selected
+   glass; at night every surface takes Night's tint.
+   ========================================================================== */
+
+@layer components {
+
+/* --- The console's three tones -------------------------------------------
+   Games green, Xbox LIVE orange and Media blue were deeper and more vivid
+   than Day's; the other tones are macXenos' own and keep Day's values. */
+
+:root[data-skin="classic"]:not([data-theme="dark"]) :is(.blade, .deck-menu-item, .subblade)[data-tone="green"] {
+  --b-hi: #8fd45f;
+  --b-base: #4ead24;
+  --b-lo: #2f7714;
+  --b-rim: color-mix(in srgb, #8fd45f 62%, white);
+  --b-ink: #0f2806;
+  --b-ink-soft: color-mix(in srgb, #0f2806 82%, transparent);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) :is(.blade, .deck-menu-item, .subblade)[data-tone="orange"] {
+  --b-hi: #fcc86a;
+  --b-base: #f09f2c;
+  --b-lo: #bd6c16;
+  --b-rim: color-mix(in srgb, #fcc86a 62%, white);
+  --b-ink: #3a2106;
+  --b-ink-soft: color-mix(in srgb, #3a2106 82%, transparent);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) :is(.blade, .deck-menu-item, .subblade)[data-tone="blue"] {
+  --b-hi: #8fc4f0;
+  --b-base: #2f86d6;
+  --b-lo: #1c5899;
+  --b-rim: color-mix(in srgb, #8fc4f0 62%, white);
+  --b-ink: #08203d;
+  --b-ink-soft: color-mix(in srgb, #08203d 82%, transparent);
+}
+
+/* --- Tabs ------------------------------------------------------------------
+   classic-tab.tsx draws each tab; these are its inks, sized there. A tab
+   lies over the one beyond it and throws a shadow outward onto it, so every
+   tab's inner side darkens toward the next one, as the stacked sheets did.
+   The tab draws that shadow itself, so its wrapper drops macXenos' own. */
+
+:root[data-skin="classic"] :is(.deck .blade, .subblade .subblade-tab) .blade-shadow--tab {
+  filter: none;
+}
+
+.classic-shadow {
+  fill: none;
+  stroke: #000;
+}
+
+/* The outer edge: a dark line, then the sheet turning toward the light (the
+   ramp's strokes add up). Like every line here, it is drawn on its curve
+   and clipped to the strip, so only its inner half shows. */
+.classic-edge {
+  fill: none;
+  stroke: #48484e;
+}
+
+.classic-edge-ramp {
+  fill: none;
+  stroke: #101014;
+}
+
+/* Round the panel: a bright bevel on the strip's side, a fine dark line,
+   fainter up the strip's narrow neck, and the panel's own edge a shade
+   deeper just inside it. */
+.classic-bevel {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.6);
+}
+
+.classic-line {
+  fill: none;
+  stroke: rgba(40, 40, 46, 0.6);
+}
+
+.classic-line--neck {
+  stroke: rgba(40, 40, 46, 0.28);
+}
+
+.classic-panel-edge {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.06);
+}
+
+/* The gap beside the narrow neck, in the next tab's shade. */
+.classic-neck {
+  fill: rgba(16, 16, 20, 0.3);
+}
+
+/* The open blade's tab (and a sub-blade's): its lines in the tone, its gap
+   the tone, a dark edge where it meets the open panel, and that side in the
+   panel's shade. The tab is brighter than the blade, the console's tones at
+   their most vivid. */
+:is(.blade[data-state="open"], .subblade) .classic-line {
+  stroke: color-mix(in srgb, var(--b-lo) 70%, black);
+}
+
+.classic-neck-tone {
+  fill: color-mix(in srgb, var(--b-base) 92%, var(--b-hi));
+}
+
+.classic-inner-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--b-lo) 55%, black);
+}
+
+.classic-inner-shade {
+  fill: none;
+  stroke: color-mix(in srgb, var(--b-lo) 60%, black);
+}
+
+.classic-tone-body {
+  stop-color: color-mix(in srgb, var(--b-base) 82%, var(--b-hi));
+}
+
+.classic-tone-s {
+  stop-color: color-mix(in srgb, var(--b-base) 70%, var(--b-hi));
+}
+
+.classic-tone-foot {
+  stop-color: color-mix(in srgb, var(--b-base) 82%, var(--b-hi));
+}
+
+/* Its glass, at the top and along the S where the panel bends. */
+.classic-glass {
+  stop-color: color-mix(in srgb, var(--b-hi) 50%, #e8e8e8);
+}
+
+.classic-panel-shade {
+  fill: none;
+  stroke: color-mix(in srgb, var(--b-lo) 55%, black);
+  stroke-opacity: 0.16;
+}
+
+.classic-tint {
+  stop-color: var(--classic-tint, #b8c4d0);
+}
+
+/* At night the lines are darker, the bevel and the glass fainter. */
+:root[data-theme="dark"] .classic-edge {
+  stroke: #060608;
+}
+
+:root[data-theme="dark"] .classic-bevel {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="dark"] .classic-line {
+  stroke: rgba(0, 0, 0, 0.7);
+}
+
+:root[data-theme="dark"] .classic-line--neck {
+  stroke: rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme="dark"] .classic-panel-edge {
+  stroke: rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] .classic-neck {
+  fill: rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="dark"] .classic-glass {
+  stop-color: color-mix(in srgb, var(--b-hi) 60%, #8d8c99);
+}
+
+/* The open blade's tone, at the foot of every tab and on the drums. */
+:root[data-skin="classic"][data-tone="green"] { --classic-tint: #8fd45f; }
+:root[data-skin="classic"][data-tone="orange"] { --classic-tint: #fcc86a; }
+:root[data-skin="classic"][data-tone="amber"] { --classic-tint: #f7c578; }
+:root[data-skin="classic"][data-tone="blue"] { --classic-tint: #8fc4f0; }
+:root[data-skin="classic"][data-tone="purple"] { --classic-tint: #c9b6e5; }
+:root[data-skin="classic"][data-tone="teal"] { --classic-tint: #8fd6cc; }
+:root[data-skin="classic"][data-tone="rose"] { --classic-tint: #f2a7b9; }
+:root[data-skin="classic"][data-tone="steel"] { --classic-tint: #c3ccd6; }
+
+:root[data-skin="classic"][data-theme="dark"][data-tone="green"] { --classic-tint: #2f6b1c; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="orange"] { --classic-tint: #94501c; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="amber"] { --classic-tint: #8c5c12; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="blue"] { --classic-tint: #255d8a; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="purple"] { --classic-tint: #4d3a72; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="teal"] { --classic-tint: #1f6359; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="rose"] { --classic-tint: #74304a; }
+:root[data-skin="classic"][data-theme="dark"][data-tone="steel"] { --classic-tint: #4a5664; }
+
+/* A color vision palette keeps every surface neutral, the foot too. */
+:root[data-skin="classic"][data-color-vision]:not([data-color-vision="off"]) {
+  --classic-tint: var(--cv-lo);
+}
+
+/* Labels: dark grey on the day's metal (Night's own tab ink at night), the
+   blade's own ink on the open tab and on a sub-blade's, which is drawn as
+   one. */
+:root[data-skin="classic"]:not([data-theme="dark"]) .deck .blade .blade-tab {
+  color: rgba(52, 52, 56, 0.86);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+:root[data-skin="classic"] :is(.deck .blade[data-state="open"], .subblade) .blade-tab {
+  color: color-mix(in srgb, var(--b-ink) 80%, transparent);
+  text-shadow: 0 1px 0 color-mix(in srgb, var(--b-hi) 50%, white);
+}
+
+:root[data-skin="classic"][data-theme="dark"] :is(.deck .blade[data-state="open"], .subblade) .blade-tab {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* The console's labels were a size larger than Day's: on the curved label,
+   since the tab's own size is a utility. TabLabel sets a label smaller
+   where it would not fit its panel. */
+:root[data-skin="classic"] :is(.deck .blade, .subblade) .tab-curve {
+  font-size: 1.18em;
+}
+
+/* The open blade's tab runs straight into it: the panel and its content
+   start at the tab's inner edge rather than a --bow further in, and the
+   content keeps its place. */
+:root[data-skin="classic"] .deck .blade[data-state="open"] .blade-shadow--panel {
+  margin-left: calc(-1 * var(--bow));
+}
+
+:root[data-skin="classic"] .deck .blade .blade-inner {
+  margin-left: calc(-1 * var(--bow));
+  --pad-start: calc(var(--pad) + var(--bow));
+}
+
+/* --- The drums -------------------------------------------------------------
+   Past the last tab on either side the console showed the backs of the
+   sheets: flat metal, darker on the left where the light comes from the
+   right, deepening a little below the middle, and taking the open blade's
+   tone toward the foot. dashboard-field.tsx leaves Classic's field to this.
+   Silver by day, Night's slate at night. */
+
+:root[data-skin="classic"]:not([data-theme="dark"]) body {
+  background:
+    linear-gradient(180deg, transparent 52%, color-mix(in srgb, var(--classic-tint, #b8c4d0) 30%, transparent) 100%),
+    linear-gradient(180deg, transparent 18%, rgba(0, 0, 0, 0.06) 50%, rgba(0, 0, 0, 0.1) 70%, transparent 96%),
+    linear-gradient(90deg, #a7a7a9 0%, #b2b2b4 30%, #d2d2d4 70%, #d9d9db 100%);
+}
+
+:root[data-skin="classic"][data-theme="dark"] body {
+  background:
+    linear-gradient(180deg, transparent 52%, color-mix(in srgb, var(--classic-tint, #3a3946) 26%, transparent) 100%),
+    linear-gradient(180deg, transparent 18%, rgba(0, 0, 0, 0.18) 55%, rgba(0, 0, 0, 0.26) 75%, transparent 98%),
+    linear-gradient(90deg, #121116 0%, #17161c 30%, #23222a 70%, #29282f 100%);
+}
+
+/* --- The open blade -------------------------------------------------------
+   By day the tone deepens down the sheet under a glassy sheen across its
+   top, with the soft blooms of light Day has; at night Night's sheet. The
+   edge that lies over the right rail gets a thin dark line, and the blade
+   darkens toward it (classic-tab.tsx). */
+
+:root[data-skin="classic"]:not([data-theme="dark"]) .blade-shadow--panel {
+  filter: drop-shadow(1px 0 0 rgba(255, 255, 255, 0.7))
+    drop-shadow(1px 0 0.4px rgba(34, 34, 42, 0.55))
+    drop-shadow(9px 2px 22px rgba(0, 0, 0, 0.38));
+}
+
+:root[data-skin="classic"] .deck .blade-shadow--panel {
+  filter: drop-shadow(1px 0 0.5px rgba(20, 20, 26, 0.7));
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) :is(.blade, .subblade:not([data-tone="metal"])) .blade-skin--panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.04) 26%, transparent 34%),
+    radial-gradient(60% 40% at 26% 62%, color-mix(in srgb, var(--b-hi) 42%, transparent), transparent 72%),
+    radial-gradient(48% 34% at 80% 36%, color-mix(in srgb, var(--b-hi) 32%, transparent), transparent 72%),
+    linear-gradient(118deg, transparent 32%, rgba(255, 255, 255, 0.16) 46%, transparent 58%),
+    linear-gradient(180deg, var(--b-base) 0%, color-mix(in srgb, var(--b-lo) 26%, var(--b-base)) 100%);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"])[data-background="shifting"] .blade[data-state="open"] .blade-skin--panel,
+:root[data-skin="classic"]:not([data-theme="dark"])[data-background="shifting"] .subblade:not([data-tone="metal"]) .blade-skin--panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.04) 26%, transparent 34%),
+    linear-gradient(118deg, transparent 32%, rgba(255, 255, 255, 0.16) 46%, transparent 58%),
+    linear-gradient(180deg, var(--b-base) 0%, color-mix(in srgb, var(--b-lo) 26%, var(--b-base)) 100%);
+}
+
+/* The header: a band deeper and greyer than the sheet, darkest at the top,
+   standing over the sheet on a soft shadow, its lower edge just lit. */
+:root[data-skin="classic"] :is(.blade, .subblade:not([data-tone="metal"])) .blade-head {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--b-lo) 62%, #4c4d55) 0%,
+      color-mix(in srgb, var(--b-lo) 52%, var(--b-base)) 58%,
+      color-mix(in srgb, var(--b-lo) 30%, var(--b-base)) 100%);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--b-hi) 45%, transparent),
+    0 1px 0 color-mix(in srgb, var(--b-lo) 70%, black),
+    0 6px 12px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* The legend: a raised sheet a shade deeper than the body, a thin lit lip
+   on a dark line, the light running across it in a long streak. */
+:root[data-skin="classic"] :is(.blade, .subblade:not([data-tone="metal"])) .blade-legend {
+  background:
+    linear-gradient(112deg, transparent 20%, rgba(255, 255, 255, 0.08) 34%, transparent 50%),
+    linear-gradient(180deg, color-mix(in srgb, var(--b-lo) 28%, var(--b-base)) 0%,
+      color-mix(in srgb, var(--b-lo) 12%, var(--b-base)) 45%,
+      color-mix(in srgb, var(--b-lo) 42%, var(--b-base)) 100%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--b-hi) 70%, white),
+    0 -1px 0 color-mix(in srgb, var(--b-lo) 75%, black),
+    0 -8px 16px -10px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-skin="classic"][data-theme="dark"] :is(.blade, .subblade:not([data-tone="metal"])) .blade-legend {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--b-hi) 80%, white 8%),
+    0 -1px 0 black,
+    0 -8px 16px -10px rgba(0, 0, 0, 0.7);
+}
+
+/* --- Things you can select: glass, by day ---------------------------------
+   The focus highlight, a chosen option and a pane's action keep Day's white
+   sheet, as light as Day's and bright at the left, but take a glass
+   reflection across their top half, a crisp edge and a dark outline. At
+   night they keep Night's. */
+
+:root[data-skin="classic"]:not([data-theme="dark"]) :is(.blade, .subblade:not([data-tone="metal"])) .menu-row[data-focused="true"] {
+  background:
+    linear-gradient(180deg, var(--hl-gloss) 0%, rgba(255, 255, 255, 0.12) 49%, transparent 51%),
+    linear-gradient(90deg, var(--hl-a) 0%, var(--hl-b) 58%, var(--hl-c) 100%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b-lo) 75%, black 10%),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 6px var(--hl-drop);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) .pane-button:not(.pane-button--quiet),
+:root[data-skin="classic"]:not([data-theme="dark"]) .pref-option[aria-checked="true"] {
+  background:
+    linear-gradient(180deg, var(--hl-gloss) 0%, rgba(255, 255, 255, 0.12) 49%, transparent 51%),
+    linear-gradient(180deg, var(--hl-a) 0%, var(--hl-b) 100%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b-lo) 75%, black 10%),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 0 var(--hl-drop);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) .pref-option {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 50%, transparent 51%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b-lo) 45%, transparent);
+}
+
+/* The tray: a glass capsule, its round knob a lit ring. */
+:root[data-skin="classic"]:not([data-theme="dark"]) .tray {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.4) 0%, rgba(255, 255, 255, 0.12) 49%, transparent 51%),
+    linear-gradient(180deg, color-mix(in srgb, var(--b-hi) 60%, transparent) 0%,
+      color-mix(in srgb, var(--b-base) 40%, transparent) 100%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b-lo) 70%, black 10%),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 2px 5px rgba(0, 0, 0, 0.25);
+}
+
+:root[data-skin="classic"]:not([data-theme="dark"]) .tray-knob {
+  background:
+    radial-gradient(circle at 50% 50%, transparent 52%, rgba(255, 255, 255, 0.55) 56%, transparent 66%),
+    radial-gradient(circle at 50% 24%, rgba(255, 255, 255, 0.95), color-mix(in srgb, var(--b-hi) 70%, transparent) 46%,
+      color-mix(in srgb, var(--b-base) 70%, transparent) 78%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b-lo) 80%, black 10%),
+    inset 0 -2px 3px color-mix(in srgb, var(--b-lo) 40%, transparent),
+    0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* --- Sub-blades -------------------------------------------------------------
+   The 2005 dashboard kept the open blade's tab beside a screen it opened, so
+   a sub-blade's tab is drawn as that tab (sub-blade.tsx), in the sub-blade's
+   own tone, throwing its shadow out over the dimmed dashboard. */
+
+:root[data-skin="classic"] .subblade {
+  --classic-tint: var(--b-hi);
+}
+
+} /* @layer components */

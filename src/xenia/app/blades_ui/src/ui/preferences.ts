@@ -6,8 +6,12 @@ import { AVAILABLE, LOCALES, PSEUDO, setLanguageChoice, t, type LanguageChoice, 
  * root element. layout.tsx's no-flash script reads the same keys before first
  * paint; this store takes over once the page is running.
  *
- *   theme   "system" follows the OS (stored as no key at all, which is what
- *           the site has always done), or a fixed "light" / "dark"
+ *   skin    the theme: "macxenos", the dashboard's own look, or "classic",
+ *           the blades as the console's first dashboard drew them
+ *           (data-skin, styles/classic.css and ui/classic-tab.tsx)
+ *   theme   its style: "system" follows the OS (stored as no key at all,
+ *           which is what the site has always done), or a fixed "light"
+ *           (Day) / "dark" (Night)
  *   motion  "fast" is the dashboard's own speed; "slow" eases a little;
  *           "reduced" switches blades instantly (data-motion, globals.css)
  *   sound   on unless turned off (sound.ts)
@@ -27,6 +31,7 @@ import { AVAILABLE, LOCALES, PSEUDO, setLanguageChoice, t, type LanguageChoice, 
  */
 
 export type ColorVisionPref = "off" | "red-green" | "blue-yellow";
+export type SkinPref = "macxenos" | "classic";
 export type ThemePref = "system" | "light" | "dark";
 export type MotionPref = "fast" | "slow" | "reduced";
 export type BackgroundPref = "shifting" | "still";
@@ -44,6 +49,7 @@ export type NotificationPref =
 
 export type Preferences = {
   language: LanguageChoice;
+  skin: SkinPref;
   theme: ThemePref;
   colorVision: ColorVisionPref;
   motion: MotionPref;
@@ -57,6 +63,7 @@ export type Preferences = {
 
 export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   language: "macxenos-language",
+  skin: "macxenos-skin",
   theme: "macxenos-theme",
   colorVision: "macxenos-color-vision",
   motion: "macxenos-motion",
@@ -70,6 +77,7 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
 
 const DEFAULTS: Preferences = {
   language: "system",
+  skin: "macxenos",
   theme: "system",
   colorVision: "off",
   motion: "fast",
@@ -83,6 +91,7 @@ const DEFAULTS: Preferences = {
 
 const ALLOWED: { [K in keyof Preferences]: readonly Preferences[K][] } = {
   language: ["system", ...LOCALES.map((locale) => locale.code), PSEUDO],
+  skin: ["macxenos", "classic"],
   theme: ["system", "light", "dark"],
   colorVision: ["off", "red-green", "blue-yellow"],
   motion: ["fast", "slow", "reduced"],
@@ -120,6 +129,11 @@ export const PREFERENCE_CHOICES: { [K in ChoicePref]: Choice<K>[] } = {
       label: { raw: LOCALES.find((locale) => locale.code === code)!.name, lang: code }
     })),
     ...(import.meta.env.DEV ? [{ value: PSEUDO, label: { raw: "Pseudo" } } as Choice<"language">] : [])
+  ],
+  // The dashboard's own name, the same in every language.
+  skin: [
+    { value: "macxenos", label: { raw: "macXenos" } },
+    { value: "classic", label: "pref.skin.classic" }
   ],
   theme: [
     { value: "system", label: "pref.theme.system", short: "pref.theme.system.short" },
@@ -166,7 +180,8 @@ export const PREFERENCE_CHOICES: { [K in ChoicePref]: Choice<K>[] } = {
 
 export const PREFERENCE_NAMES: Record<keyof Preferences, MessageKey> = {
   language: "pref.language",
-  theme: "pref.theme",
+  skin: "pref.theme",
+  theme: "pref.style",
   colorVision: "pref.colorVision",
   motion: "pref.motion",
   background: "pref.background",
@@ -177,7 +192,7 @@ export const PREFERENCE_NAMES: Record<keyof Preferences, MessageKey> = {
   gameList: "pref.gameList"
 };
 
-/** "Theme: Night", for the Preference saved toast. */
+/** "Style: Night", for the Preference saved toast. */
 export function describePreference<K extends keyof Preferences>(
   key: K,
   value: Preferences[K]
@@ -217,6 +232,9 @@ function apply(prefs: Preferences) {
   const root = document.documentElement;
   root.dataset.theme =
     prefs.theme === "system" ? (systemDark().matches ? "dark" : "light") : prefs.theme;
+  // Classic draws over either style; macXenos' own look has no marker.
+  if (prefs.skin === "classic") root.dataset.skin = "classic";
+  else delete root.dataset.skin;
   root.dataset.colorVision = prefs.colorVision;
   root.dataset.motion = prefs.motion;
   root.dataset.motionOverride = prefs.motionOverride;
