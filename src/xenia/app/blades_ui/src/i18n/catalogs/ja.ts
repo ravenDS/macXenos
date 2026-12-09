@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "最近のゲーム",
   "home.recent.switch": "選択すると、実行中のゲームを終了してこのゲームを開始します。",
   "home.more": "その他",
+  "home.manage": "管理",
   "home.allGames": "すべてのゲーム",
   "home.allGames.detail": "ゲームフォルダ内のすべてのゲームと、ここでプレイしたすべてのゲームを、それぞれの実績とともに表示します。",
   "home.allGames.sortHint": "そこではXで名前順または最後にプレイした順に並べ替えられます（昇順・降順どちらも可）。Yでカード表示になります。",
@@ -107,6 +108,7 @@ export default {
   "home.install": "コンテンツをインストール",
   "home.install.detail": "パッケージファイルから、タイトル アップデート、ダウンロードコンテンツ、Xbox Live アーケードのゲームを追加します。",
   "home.manageContent": "コンテンツを管理",
+  "home.manageContent.short": "管理",
   "home.manageContent.detail": "コンテンツ フォルダにインストールされているものをゲームごとに表示します: ダウンロードコンテンツ、タイトル アップデートなど。パッケージをFinderに表示したり、不要になったものを削除したりできます。",
   "home.gameIcon": "{name}のアイコン",
 

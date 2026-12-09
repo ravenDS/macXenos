@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "最近玩過的遊戲",
   "home.recent.switch": "選擇此項以結束正在執行的遊戲，並開始這款遊戲。",
   "home.more": "更多",
+  "home.manage": "管理",
   "home.allGames": "所有遊戲",
   "home.allGames.detail": "你的遊戲資料夾中的每款遊戲，以及你在這裡玩過的每款遊戲，並附上各遊戲的成就。",
   "home.allGames.sortHint": "在那裡按 X 可依名稱或上次遊玩時間排序，正序或倒序皆可。按 Y 會以卡片顯示。",
@@ -107,6 +108,7 @@ export default {
   "home.install": "安裝內容",
   "home.install.detail": "從套件檔案加入遊戲更新、下載內容或 Xbox Live Arcade 遊戲。",
   "home.manageContent": "管理內容",
+  "home.manageContent.short": "管理",
   "home.manageContent.detail": "依遊戲顯示內容資料夾中安裝的項目：下載內容、遊戲更新等。可在 Finder 中顯示某個套件，或刪除不再需要的內容。",
   "home.gameIcon": "{name} 圖像",
 

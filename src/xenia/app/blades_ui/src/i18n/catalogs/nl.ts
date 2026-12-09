@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "Recente games",
   "home.recent.switch": "Kies om de game die nu draait te stoppen en deze te starten.",
   "home.more": "Meer",
+  "home.manage": "Beheren",
   "home.allGames": "Alle games",
   "home.allGames.detail": "Elke game in je gamemappen en elke game die je hier hebt gespeeld, met je prestaties per game.",
   "home.allGames.sortHint": "Daar sorteert X ze op naam of op wanneer je ze het laatst speelde, in beide richtingen. Y toont ze als kaarten.",
@@ -107,6 +108,7 @@ export default {
   "home.install": "Installeer content",
   "home.install.detail": "Voeg titelupdates, downloadbare content of Xbox Live Arcade-games toe vanuit hun pakketbestanden.",
   "home.manageContent": "Beheer content",
+  "home.manageContent.short": "Beheer",
   "home.manageContent.detail": "Wat er in de contentmap is geïnstalleerd, per game: downloadbare content, titelupdates en meer. Toon een pakket in Finder, of verwijder wat je niet meer nodig hebt.",
   "home.gameIcon": "Symbool van {name}",
 

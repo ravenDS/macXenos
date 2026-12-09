@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "最近玩过的游戏",
   "home.recent.switch": "选择此项将退出正在运行的游戏，并开始这款游戏。",
   "home.more": "更多",
+  "home.manage": "管理",
   "home.allGames": "所有游戏",
   "home.allGames.detail": "你的游戏文件夹中的每款游戏，以及你在这里玩过的每款游戏，并附有各游戏的成就。",
   "home.allGames.sortHint": "在那里按 X 可按名称或上次游玩时间排序，正序或倒序均可。按 Y 以卡片显示。",
@@ -107,6 +108,7 @@ export default {
   "home.install": "安装内容",
   "home.install.detail": "从内容包文件添加游戏更新、可下载内容或 Xbox Live Arcade 游戏。",
   "home.manageContent": "管理内容",
+  "home.manageContent.short": "管理",
   "home.manageContent.detail": "按游戏显示内容文件夹中安装的项目：可下载内容、游戏更新等。可在“访达”中显示某个包，或删除不再需要的内容。",
   "home.gameIcon": "{name} 图标",
 

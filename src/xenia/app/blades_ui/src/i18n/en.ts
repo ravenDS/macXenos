@@ -88,6 +88,7 @@ export const en = {
   "home.recentGames": "Recent games",
   "home.recent.switch": "Choose to quit the game that is running and start this one.",
   "home.more": "More",
+  "home.manage": "Manage",
   "home.allGames": "All games",
   "home.allGames.detail": "Every game in your game folders and every game you have played here, with your achievements in each.",
   "home.allGames.sortHint": "X there sorts them by name or by when you last played, either way round. Y shows them as cards.",
@@ -108,6 +109,7 @@ export const en = {
   "home.install": "Install content",
   "home.install.detail": "Add title updates, downloadable content or Xbox Live Arcade games from their package files.",
   "home.manageContent": "Manage content",
+  "home.manageContent.short": "Manage",
   "home.manageContent.detail": "What’s installed in the content folder, game by game: downloadable content, title updates and more. Show a package in Finder, or delete what you no longer need.",
   "home.gameIcon": "{name} icon",
 

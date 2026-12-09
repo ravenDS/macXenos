@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "Giochi recenti",
   "home.recent.switch": "Scegli per uscire dal gioco in corso e avviare questo.",
   "home.more": "Altro",
+  "home.manage": "Gestisci",
   "home.allGames": "Tutti i giochi",
   "home.allGames.detail": "Ogni gioco nelle tue cartelle dei giochi e ogni gioco a cui hai giocato qui, con i tuoi Obiettivi in ciascuno.",
   "home.allGames.sortHint": "Lì, X li ordina per nome o per ultima partita, in un senso o nell’altro. Y li mostra come riquadri.",
@@ -107,6 +108,7 @@ export default {
   "home.install": "Installa contenuti",
   "home.install.detail": "Aggiungi aggiornamenti del titolo, contenuti scaricabili o giochi Xbox Live Arcade dai rispettivi file pacchetto.",
   "home.manageContent": "Gestisci contenuti",
+  "home.manageContent.short": "Gestisci",
   "home.manageContent.detail": "Ciò che è installato nella cartella dei contenuti, gioco per gioco: contenuti scaricabili, aggiornamenti del titolo e altro. Mostra un pacchetto nel Finder o elimina ciò che non ti serve più.",
   "home.gameIcon": "Icona di {name}",
 

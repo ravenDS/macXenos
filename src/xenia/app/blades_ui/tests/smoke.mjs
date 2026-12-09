@@ -38,6 +38,19 @@ async function focusRow(page, label) {
   await page.eval("new Promise((r) => setTimeout(r, 300))");
 }
 
+/** Home › Installed content › Manage content, as a pad gets there: A on
+    the row, ↓ to the second action, A. */
+async function openManageContent(page, base) {
+  await page.open(base, "#home/installed-content");
+  await page.key("Enter");
+  await page.key("ArrowDown");
+  await page.key("Enter");
+}
+
+/** The glyph drawn on the open blade's first row whose text starts so. */
+const rowGlyph = (start) =>
+  `[...document.querySelectorAll('.blade[data-state=open] .menu-row')].find((row) => row.textContent.startsWith(${JSON.stringify(start)}))?.querySelector('svg')?.innerHTML`;
+
 /** Home's rows under each of its headings: [{ section, rows }]. */
 const homeGroups = `(() => {
   const groups = [];
@@ -200,9 +213,13 @@ const tests = {
     await page.open(base, "#home");
     let home = await page.eval(homeGroups);
     const sections = (groups) => groups.map((group) => group.section).join(" | ");
-    expect(sections(home) === "Recent games | More | All games", `headings: ${sections(home)}`);
+    expect(sections(home) === "Recent games | Manage | All games", `headings: ${sections(home)}`);
     expect(home[0].rows.join(" | ") === "Sonic Generations | Just Cause 2 | Viva Piñata", `recent: ${home[0].rows}`);
-    expect(!home[1].rows.some((row) => row.startsWith("All games")), `More still has All games: ${home[1].rows}`);
+    expect(home[1].rows.join(" | ") === "Open a game | Game folders1 folder | Installed content",
+      `under Manage: ${home[1].rows}`);
+    // Open a game has a game's disc (Just Cause 2 has no icon of its own).
+    expect((await page.eval(rowGlyph("Open a game"))) === (await page.eval(rowGlyph("Just Cause 2"))),
+      "Open a game has no disc");
     // Every game, the recent ones too, A to Z, each disc named.
     const games = home[2].rows;
     const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
@@ -231,15 +248,20 @@ const tests = {
     expect((await page.eval(row)) === "Game listLibrary blade", `row reads ${await page.eval(row)}`);
     await page.open(base, "#home");
     home = await page.eval(homeGroups);
+    // Home as it was: eight recent games, and More with its five rows.
     expect(sections(home) === "Recent games | More", `headings: ${sections(home)}`);
     expect(home[0].rows.length === 8, `${home[0].rows.length} recent games`);
-    expect(home[1].rows[0] === `All games${count}`, `first under More: ${home[1].rows[0]}`);
+    expect(home[1].rows.join(" | ") ===
+      `All games${count} | Open a game | Game folders1 folder | Install content | Manage content`,
+      `under More: ${home[1].rows}`);
+    expect((await page.eval(rowGlyph("Open a game"))) === (await page.eval(rowGlyph("Game folders"))),
+      "Open a game lost its folder");
     // List on Home again: the default, so nothing is kept.
     await page.open(base, "#system/game-list");
     await choose("List on Home");
     expect((await page.eval("localStorage.getItem('macxenos-game-list')")) === null, "the default was kept");
     await page.open(base, "#home");
-    expect(sections(await page.eval(homeGroups)) === "Recent games | More | All games", "All games did not come back");
+    expect(sections(await page.eval(homeGroups)) === "Recent games | Manage | All games", "All games did not come back");
   },
 
   async "X sorts All Games alphabetically and remembers it"(page, base) {
@@ -689,9 +711,35 @@ const tests = {
     expect(!legend.includes("Unlock") && !legend.includes("Lock"), `legend offers changes: ${legend}`);
   },
 
-  async "Manage Content lists packages by game, and deletes one on a second X"(page, base) {
-    await page.open(base, "#home/manage-content");
+  async "Installed content on Home offers Install content and Manage side by side"(page, base) {
+    await page.open(base, "#home/installed-content");
+    const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')";
+    const text = await page.eval(`${pane}.querySelector('.menu-detail-body > p')?.textContent`);
+    expect(text === "Add title updates, downloadable content or Xbox Live Arcade games from their package files.",
+      `description: ${text}`);
+    const tops = await page.eval(`[...${pane}.querySelectorAll('.pane-button')]
+      .map((b) => b.textContent + ':' + Math.round(b.getBoundingClientRect().top))`);
+    expect(tops.length === 2 && tops[0].startsWith("Install content:") && tops[1].startsWith("Manage:"), `${tops}`);
+    expect(tops[0].split(":")[1] === tops[1].split(":")[1], "the buttons are not on one line");
+    // A: into the pane, on Install content; → and ← step between the two;
+    // A asks the app for packages.
+    const focused = "document.activeElement?.textContent";
+    await page.eval("window.webkit = { messageHandlers: { xenia: { postMessage: (m) => (window.sent ??= []).push(m) } } }");
     await page.key("Enter");
+    const first = await page.eval(focused);
+    await page.key("ArrowRight");
+    const right = await page.eval(focused);
+    await page.key("ArrowLeft");
+    await page.key("Enter");
+    const sent = await page.eval("JSON.stringify((window.sent ?? []).filter((m) => m.op === 'installContent'))");
+    await page.eval("delete window.webkit");
+    expect(first === "Install content", `A landed on ${first}`);
+    expect(right === "Manage", `→ landed on ${right}`);
+    expect(sent === JSON.stringify([{ op: "installContent" }]), `sent ${sent}`);
+  },
+
+  async "Manage Content lists packages by game, and deletes one on a second X"(page, base) {
+    await openManageContent(page, base);
     await page.eval("new Promise((r) => setTimeout(r, 300))");
     const title = "document.querySelector('.subblade h2')?.textContent";
     const names = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
@@ -795,9 +843,8 @@ const tests = {
     await page.key("b");
     await page.eval("new Promise((r) => setTimeout(r, 900))");
     expect((await page.eval(title)) === undefined, `still open: ${await page.eval(title)}`);
-    // From Home's own row it starts at the games, as before.
-    await page.open(base, "#home/manage-content");
-    await page.key("Enter");
+    // From Home's Installed content it starts at the games, as before.
+    await openManageContent(page, base);
     await page.eval("new Promise((r) => setTimeout(r, 400))");
     expect((await page.eval(title)) === "Installed content", `from Home: ${await page.eval(title)}`);
   },

@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "최근 게임",
   "home.recent.switch": "선택하면 실행 중인 게임을 종료하고 이 게임을 시작합니다.",
   "home.more": "더 보기",
+  "home.manage": "관리",
   "home.allGames": "모든 게임",
   "home.allGames.detail": "게임 폴더에 있는 모든 게임과 이곳에서 플레이한 모든 게임을 각 게임의 업적과 함께 표시합니다.",
   "home.allGames.sortHint": "그 화면에서 X를 누르면 이름순 또는 최근 플레이순으로, 정방향이나 역방향으로 정렬합니다. Y를 누르면 카드로 표시합니다.",
@@ -107,6 +108,7 @@ export default {
   "home.install": "콘텐츠 설치",
   "home.install.detail": "패키지 파일에서 타이틀 업데이트, 다운로드 콘텐츠 또는 Xbox Live 아케이드 게임을 추가합니다.",
   "home.manageContent": "콘텐츠 관리",
+  "home.manageContent.short": "관리",
   "home.manageContent.detail": "콘텐츠 폴더에 설치된 항목을 게임별로 보여 줍니다: 다운로드 콘텐츠, 타이틀 업데이트 등. 패키지를 Finder에서 보거나 더 이상 필요 없는 항목을 삭제할 수 있습니다.",
   "home.gameIcon": "{name} 아이콘",
 

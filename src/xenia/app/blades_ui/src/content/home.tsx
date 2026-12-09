@@ -340,10 +340,14 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
     menu.push(gameRow(`recent-${index}`, title, title.name || fileName(title.path), section));
   });
 
-  const more: MenuItem[] = [];
+  // The rows under More, as they always were with the library blade. With
+  // every game listed on Home, they go under Manage instead, Open a game has
+  // a disc, and installing and managing content share one row.
+  const listed = gameList === "home";
+  const rows: MenuItem[] = [];
   // The way into the game library, when the games are kept there.
-  if (gameList === "blade") {
-    more.push({
+  if (!listed) {
+    rows.push({
       id: "all-games",
       label: t("home.allGames"),
       glyph: "blocks",
@@ -363,11 +367,11 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
     });
   }
 
-  more.push(
+  rows.push(
     {
       id: "open",
       label: t("home.open"),
-      glyph: "folder",
+      glyph: listed ? "disc" : "folder",
       heading: t("home.open"),
       detail: (
         <>
@@ -384,28 +388,51 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
       value: <GameFoldersValue />,
       heading: t("home.gameFolders"),
       detail: <GameFoldersPane />
-    },
-    {
-      id: "install",
-      label: t("home.install"),
-      glyph: "layers",
-      heading: t("home.install"),
-      detail: <p>{t("home.install.detail")}</p>,
-      onSelect: () => send({ op: "installContent" })
-    },
-    {
-      id: "manage-content",
-      label: t("home.manageContent"),
-      glyph: "blocks",
-      heading: t("home.manageContent"),
-      detail: <p>{t("home.manageContent.detail")}</p>,
-      onSelect: openManageContent
     }
   );
-  menu.push({ ...more[0], section: t("home.more") }, ...more.slice(1));
+  if (listed) {
+    rows.push({
+      id: "installed-content",
+      label: t("content.title"),
+      glyph: "layers",
+      heading: t("content.title"),
+      detail: (
+        <>
+          <p className="m-0">{t("home.install.detail")}</p>
+          {/* Side by side, as in Game folders: → steps from one to the
+              other, as ↓ does. */}
+          <div className="flex flex-wrap gap-x-[0.6em]">
+            <PaneAction onSelect={() => send({ op: "installContent" })}>{t("home.install")}</PaneAction>
+            {/* "Manage": short, so both fit on one line in most languages. */}
+            <PaneAction onSelect={openManageContent}>{t("home.manageContent.short")}</PaneAction>
+          </div>
+        </>
+      )
+    });
+  } else {
+    rows.push(
+      {
+        id: "install",
+        label: t("home.install"),
+        glyph: "layers",
+        heading: t("home.install"),
+        detail: <p>{t("home.install.detail")}</p>,
+        onSelect: () => send({ op: "installContent" })
+      },
+      {
+        id: "manage-content",
+        label: t("home.manageContent"),
+        glyph: "blocks",
+        heading: t("home.manageContent"),
+        detail: <p>{t("home.manageContent.detail")}</p>,
+        onSelect: openManageContent
+      }
+    );
+  }
+  menu.push({ ...rows[0], section: t(listed ? "home.manage" : "home.more") }, ...rows.slice(1));
 
   // Every game, A to Z, the recent ones too, under everything else.
-  if (gameList === "home") {
+  if (listed) {
     sorted(state.allGames, "alpha").forEach((game, index) => {
       menu.push(gameRow(`game-${index}`, game, titleOf(game), index === 0 ? t("home.allGames") : undefined));
     });

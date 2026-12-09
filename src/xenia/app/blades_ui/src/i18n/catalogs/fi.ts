@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "Viimeaikaiset pelit",
   "home.recent.switch": "Valitse, niin käynnissä oleva peli lopetetaan ja tämä käynnistetään.",
   "home.more": "Lisää",
+  "home.manage": "Hallinta",
   "home.allGames": "Kaikki pelit",
   "home.allGames.detail": "Jokainen peli pelikansioissasi ja jokainen täällä pelaamasi peli, kunkin saavutuksineen.",
   "home.allGames.sortHint": "X lajittelee ne siellä nimen tai viimeisimmän pelikerran mukaan, kumpaan suuntaan tahansa. Y näyttää ne kortteina.",
@@ -107,6 +108,7 @@ export default {
   "home.install": "Asenna sisältöä",
   "home.install.detail": "Lisää pelien päivityksiä, ladattavaa sisältöä tai Xbox Live Arcade -pelejä niiden pakettitiedostoista.",
   "home.manageContent": "Hallitse sisältöä",
+  "home.manageContent.short": "Hallitse",
   "home.manageContent.detail": "Sisältökansioon asennettu, peli kerrallaan: ladattava sisältö, pelien päivitykset ja muuta. Näytä paketti Finderissa tai poista se, mitä et enää tarvitse.",
   "home.gameIcon": "Kuvake: {name}",
 

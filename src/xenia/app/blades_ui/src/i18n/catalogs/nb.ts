@@ -87,6 +87,7 @@ export default {
   "home.recentGames": "Nylige spill",
   "home.recent.switch": "Velg for å avslutte spillet som kjører, og starte dette.",
   "home.more": "Mer",
+  "home.manage": "Administrer",
   "home.allGames": "Alle spill",
   "home.allGames.detail": "Alle spill i spillmappene dine og alle spill du har spilt her, med prestasjonene dine i hvert av dem.",
   "home.allGames.sortHint": "Der sorterer X dem etter navn eller etter når du sist spilte, begge veier. Y viser dem som kort.",
@@ -107,6 +108,7 @@ export default {
   "home.install": "Installer innhold",
   "home.install.detail": "Legg til titteloppdateringer, nedlastbart innhold eller Xbox Live Arcade-spill fra pakkefilene deres.",
   "home.manageContent": "Behandle innhold",
+  "home.manageContent.short": "Behandle",
   "home.manageContent.detail": "Det som er installert i innholdsmappen, spill for spill: nedlastbart innhold, titteloppdateringer og mer. Vis en pakke i Finder, eller slett det du ikke lenger trenger.",
   "home.gameIcon": "Symbol for {name}",
 
