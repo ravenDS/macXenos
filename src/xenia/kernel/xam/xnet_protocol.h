@@ -364,10 +364,13 @@ class XNetSessionKeys {
   // The title registered this ID itself (XNetRegisterKey) or unregistered
   // it (XNetUnregisterKey): from now on it owns the key, not the session.
   void ReleasePromoted(const Id& id);
-  // XSessionDelete. macXenos hands every session the same object, so the
-  // most recently created live session goes. Returns its ID if XNet holds
-  // its key only because of the session (and no other live session uses
-  // it): the caller unregisters it.
+  // XSessionDelete of a session with this ID: one live session with it goes
+  // (the most recent). Returns the ID if XNet holds its key only because of
+  // the session (and no other live session uses it): the caller unregisters
+  // it.
+  std::optional<Id> Forget(const Id& id);
+  // XSessionDelete of a session nothing else names: the most recently
+  // created live session goes, as Forget(id) of its ID.
   std::optional<Id> Forget();
   void Clear();
   size_t live_sessions() const { return sessions_.size(); }

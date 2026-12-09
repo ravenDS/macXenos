@@ -1656,9 +1656,17 @@ void XNetNoteSessionKey(const uint8_t* session_info) {
   }
 }
 
-void XNetForgetSessionKey() {
+void XNetForgetSessionKey(const uint8_t* session_id) {
   std::lock_guard<std::mutex> lock(xnet_state_mutex);
-  if (auto kid = xnet_session_keys.Forget()) {
+  std::optional<std::array<uint8_t, 8>> kid;
+  if (session_id) {
+    std::array<uint8_t, 8> id;
+    std::memcpy(id.data(), session_id, id.size());
+    kid = xnet_session_keys.Forget(id);
+  } else {
+    kid = xnet_session_keys.Forget();
+  }
+  if (kid) {
     xnet_keys.erase(*kid);
     xnet_qos_listeners.erase(*kid);
     XELOGI("XNet: session {} deleted, its key unregistered",

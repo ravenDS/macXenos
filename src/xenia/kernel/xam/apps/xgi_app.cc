@@ -308,13 +308,20 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     }
     case 0x000B0011: {
       XELOGD("XGISessionDelete({:08X}, {:08X})", buffer_ptr, buffer_length);
-      if (buffer_length >= 0x4) {
-        if (auto session = XSession::FromGuest(
-                kernel_state_, xe::load_and_swap<uint32_t>(buffer))) {
-          session->DeleteSession();
-        }
+      auto session =
+          buffer_length >= 0x4
+              ? XSession::FromGuest(kernel_state_,
+                                    xe::load_and_swap<uint32_t>(buffer))
+              : nullptr;
+      if (session) {
+        session->DeleteSession();
+        // Only this session's key: another live session (a lobby beside a
+        // game, say) keeps its own.
+        const auto session_id = session->session_id();
+        XNetForgetSessionKey(session_id.data());
+      } else {
+        XNetForgetSessionKey();
       }
-      XNetForgetSessionKey();
       return X_STATUS_SUCCESS;
     }
     case 0x000B0012: {

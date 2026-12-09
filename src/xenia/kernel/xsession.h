@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XSESSION_H_
 #define XENIA_KERNEL_XSESSION_H_
 
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <utility>
@@ -159,6 +160,9 @@ class XSession : public XObject {
               uint32_t nonce_ptr);
   // XSessionDelete. Named apart from XObject::Delete, which drops the handle.
   void DeleteSession();
+  // The XNKID in the session info it was created with: the host's own for a
+  // host, the host's for a joiner, zero for a session without one.
+  std::array<uint8_t, 8> session_id();
   // Local users join and leave by index, remote ones by XUID.
   void Join(uint32_t count, uint32_t xuids_ptr, uint32_t user_indices_ptr,
             uint32_t private_slots_ptr);

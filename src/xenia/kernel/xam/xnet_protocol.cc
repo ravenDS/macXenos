@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/cvar.h"
@@ -687,17 +688,26 @@ void XNetSessionKeys::ReleasePromoted(const Id& id) {
                   promoted_.end());
 }
 
-std::optional<XNetSessionKeys::Id> XNetSessionKeys::Forget() {
-  if (sessions_.empty()) {
+std::optional<XNetSessionKeys::Id> XNetSessionKeys::Forget(const Id& id) {
+  auto it =
+      std::find_if(sessions_.rbegin(), sessions_.rend(),
+                   [&](const auto& session) { return session.first == id; });
+  if (it == sessions_.rend()) {
     return std::nullopt;
   }
-  const Id id = sessions_.back().first;
-  sessions_.pop_back();
+  sessions_.erase(std::next(it).base());
   if (Find(id) || !IsPromoted(id)) {
     return std::nullopt;  // still in use by another session, or not ours
   }
   ReleasePromoted(id);
   return id;
+}
+
+std::optional<XNetSessionKeys::Id> XNetSessionKeys::Forget() {
+  if (sessions_.empty()) {
+    return std::nullopt;
+  }
+  return Forget(sessions_.back().first);
 }
 
 void XNetSessionKeys::Clear() {

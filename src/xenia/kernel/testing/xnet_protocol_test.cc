@@ -633,6 +633,33 @@ TEST_CASE("XNet session keys: a lent key is dropped with its session",
   CHECK(keys.live_sessions() == 0);
 }
 
+TEST_CASE("XNet session keys: deleting one session leaves the others' keys",
+          "[kernel][xnet_protocol]") {
+  XNetSessionKeys keys;
+  const XNetSessionKeys::Id lobby = {1, 1, 1, 1, 1, 1, 1, 1};
+  const XNetSessionKeys::Id game = {2, 2, 2, 2, 2, 2, 2, 2};
+  // A lobby and then a game session, both keys lent to XNet.
+  keys.Note(lobby, {});
+  keys.MarkPromoted(lobby);
+  keys.Note(game, {});
+  keys.MarkPromoted(game);
+  // The lobby is deleted first: its key goes, the game's stays.
+  auto dropped = keys.Forget(lobby);
+  REQUIRE(dropped);
+  CHECK(*dropped == lobby);
+  CHECK_FALSE(keys.Find(lobby));
+  CHECK(keys.Find(game));
+  CHECK(keys.IsPromoted(game));
+  // A session without an ID, or one already gone, takes nothing with it.
+  CHECK_FALSE(keys.Forget(XNetSessionKeys::Id{}));
+  CHECK_FALSE(keys.Forget(lobby));
+  CHECK(keys.live_sessions() == 1);
+  dropped = keys.Forget(game);
+  REQUIRE(dropped);
+  CHECK(*dropped == game);
+  CHECK(keys.live_sessions() == 0);
+}
+
 TEST_CASE("XNet session keys: a key the title registers itself is its own",
           "[kernel][xnet_protocol]") {
   XNetSessionKeys keys;

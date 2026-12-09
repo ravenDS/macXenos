@@ -88,9 +88,10 @@ void XNetNoteOtherTitleDatagram(uint32_t src_host_order, uint32_t title_id);
 // XSessionCreate (host or joiner) with its XSESSION_INFO: the session's
 // key exchange key counts as registered with XNet (--xnet_session_keys).
 void XNetNoteSessionKey(const uint8_t* session_info);
-// XSessionDelete: drops the key of the most recent live session again if
-// only the session had registered it.
-void XNetForgetSessionKey();
+// XSessionDelete: drops the key of the session with this XNKID (8 bytes) again
+// if only the session had registered it. Without an ID, the most recent live
+// session's.
+void XNetForgetSessionKey(const uint8_t* session_id = nullptr);
 // A title's send (or connect) to host address `dst` failed with host errno
 // `error`: EHOSTUNREACH to a LAN address may mean macOS Local Network access
 // is off for macXenos; this checks, off the caller's thread, and tells the

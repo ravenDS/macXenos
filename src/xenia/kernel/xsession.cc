@@ -122,6 +122,13 @@ void XSession::DeleteSession() {
   state_ = kDeleted;
 }
 
+std::array<uint8_t, 8> XSession::session_id() {
+  std::lock_guard lock(mutex_);
+  std::array<uint8_t, 8> id;
+  std::memcpy(id.data(), info_.data, id.size());
+  return id;
+}
+
 void XSession::Join(uint32_t count, uint32_t xuids_ptr,
                     uint32_t user_indices_ptr, uint32_t private_slots_ptr) {
   auto* xam = kernel_state_->xam_state();
