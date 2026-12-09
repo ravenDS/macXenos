@@ -92,6 +92,7 @@ export default {
   "home.more": "Mais",
   "home.manage": "Gerenciar",
   "home.allGames": "Todos os jogos",
+  "home.allGames.count": "Todos os jogos ({count})",
   "home.allGames.detail": "Todos os jogos das suas pastas de jogos e todos os que você já jogou aqui, com suas conquistas em cada um.",
   "home.allGames.sortHint": "Lá, X os ordena por nome ou pela última vez que você jogou, em qualquer sentido. Y os mostra como cartões.",
   "home.allGames.addHint": "Adicione as pastas que contêm seus jogos em Pastas de jogos, abaixo.",

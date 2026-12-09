@@ -92,6 +92,7 @@ export default {
   "home.more": "Mehr",
   "home.manage": "Verwalten",
   "home.allGames": "Alle Spiele",
+  "home.allGames.count": "Alle Spiele ({count})",
   "home.allGames.detail": "Jedes Spiel in Ihren Spieleordnern und jedes Spiel, das Sie hier gespielt haben, jeweils mit Ihren Erfolgen.",
   "home.allGames.sortHint": "X sortiert dort nach Name oder nach letzter Spielzeit, jeweils auf- oder absteigend. Y zeigt sie als Karten.",
   "home.allGames.addHint": "Fügen Sie die Ordner mit Ihren Spielen unten unter „Spieleordner“ hinzu.",

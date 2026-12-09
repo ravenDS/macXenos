@@ -92,6 +92,7 @@ export default {
   "home.more": "Plus",
   "home.manage": "Gérer",
   "home.allGames": "Tous les jeux",
+  "home.allGames.count": "Tous les jeux ({count})",
   "home.allGames.detail": "Tous les jeux de vos dossiers de jeux et tous ceux auxquels vous avez joué ici, avec vos succès pour chacun.",
   "home.allGames.sortHint": "Là, X les trie par nom ou par date de dernière partie, dans un sens ou dans l’autre. Y les affiche sous forme de cartes.",
   "home.allGames.addHint": "Ajoutez les dossiers qui contiennent vos jeux sous Dossiers de jeux, ci-dessous.",

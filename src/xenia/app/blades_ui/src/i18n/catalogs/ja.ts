@@ -92,6 +92,7 @@ export default {
   "home.more": "その他",
   "home.manage": "管理",
   "home.allGames": "すべてのゲーム",
+  "home.allGames.count": "すべてのゲーム（{count}）",
   "home.allGames.detail": "ゲームフォルダ内のすべてのゲームと、ここでプレイしたすべてのゲームを、それぞれの実績とともに表示します。",
   "home.allGames.sortHint": "そこではXで名前順または最後にプレイした順に並べ替えられます（昇順・降順どちらも可）。Yでカード表示になります。",
   "home.allGames.addHint": "ゲームが入っているフォルダを、下の「ゲームフォルダ」で追加してください。",

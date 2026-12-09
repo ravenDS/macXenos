@@ -92,6 +92,7 @@ export default {
   "home.more": "Mer",
   "home.manage": "Administrer",
   "home.allGames": "Alle spill",
+  "home.allGames.count": "Alle spill ({count})",
   "home.allGames.detail": "Alle spill i spillmappene dine og alle spill du har spilt her, med prestasjonene dine i hvert av dem.",
   "home.allGames.sortHint": "Der sorterer X dem etter navn eller etter når du sist spilte, begge veier. Y viser dem som kort.",
   "home.allGames.addHint": "Legg til mappene med spillene dine under Spillmapper nedenfor.",

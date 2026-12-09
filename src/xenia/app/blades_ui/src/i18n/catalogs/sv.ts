@@ -92,6 +92,7 @@ export default {
   "home.more": "Mer",
   "home.manage": "Hantera",
   "home.allGames": "Alla spel",
+  "home.allGames.count": "Alla spel ({count})",
   "home.allGames.detail": "Alla spel i dina spelmappar och alla spel du har spelat här, med dina prestationer i vart och ett.",
   "home.allGames.sortHint": "X sorterar dem där efter namn eller efter när du senast spelade, åt båda hållen. Y visar dem som kort.",
   "home.allGames.addHint": "Lägg till mapparna med dina spel under Spelmappar nedan.",

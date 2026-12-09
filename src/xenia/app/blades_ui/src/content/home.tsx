@@ -340,10 +340,15 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
     );
   }
 
-  state.recentTitles.slice(0, RECENT_GAMES[gameList]).forEach((title, index) => {
-    const section = index === 0 ? t(listed ? "home.lastPlayed" : "home.recentGames") : undefined;
-    menu.push(gameRow(`recent-${index}`, title, title.name || fileName(title.path), section));
-  });
+  // The game played last, or the recent ones on the library's blade. While
+  // a game runs, Now playing stands where Last played would, and that game
+  // is the one played last: it comes back once the game is quit.
+  if (!(listed && state.titleOpen)) {
+    state.recentTitles.slice(0, RECENT_GAMES[gameList]).forEach((title, index) => {
+      const section = index === 0 ? t(listed ? "home.lastPlayed" : "home.recentGames") : undefined;
+      menu.push(gameRow(`recent-${index}`, title, title.name || fileName(title.path), section));
+    });
+  }
 
   // The rows under More, as they always were with the library blade. With
   // every game listed on Home, they go under Manage instead, Open a game has
@@ -435,10 +440,12 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
   }
   menu.push({ ...rows[0], section: t(listed ? "home.manage" : "home.more") }, ...rows.slice(1));
 
-  // Every game, A to Z, the recent ones too, under everything else.
+  // Every game, A to Z, the recent ones too, under everything else, and how
+  // many there are.
   if (listed) {
+    const heading = t("home.allGames.count", { count: state.allGames.length });
     sorted(state.allGames, "alpha").forEach((game, index) => {
-      menu.push(gameRow(`game-${index}`, game, titleOf(game), index === 0 ? t("home.allGames") : undefined));
+      menu.push(gameRow(`game-${index}`, game, titleOf(game), index === 0 ? heading : undefined));
     });
   }
 

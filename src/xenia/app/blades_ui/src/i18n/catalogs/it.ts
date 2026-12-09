@@ -92,6 +92,7 @@ export default {
   "home.more": "Altro",
   "home.manage": "Gestisci",
   "home.allGames": "Tutti i giochi",
+  "home.allGames.count": "Tutti i giochi ({count})",
   "home.allGames.detail": "Ogni gioco nelle tue cartelle dei giochi e ogni gioco a cui hai giocato qui, con i tuoi Obiettivi in ciascuno.",
   "home.allGames.sortHint": "Lì, X li ordina per nome o per ultima partita, in un senso o nell’altro. Y li mostra come riquadri.",
   "home.allGames.addHint": "Aggiungi le cartelle che contengono i tuoi giochi in Cartelle dei giochi, qui sotto.",

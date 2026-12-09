@@ -247,9 +247,11 @@ const tests = {
 
   async "Home lists every game under the one played last, and Game list brings back the library's blade"(page, base) {
     await page.open(base, "#home");
+    const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
     let home = await page.eval(homeGroups);
     const sections = (groups) => groups.map((group) => group.section).join(" | ");
-    expect(sections(home) === "Last played | Manage | All games", `headings: ${sections(home)}`);
+    // All games says how many there are.
+    expect(sections(home) === `Last played | Manage | All games (${count})`, `headings: ${sections(home)}`);
     expect(home[0].rows.join(" | ") === "Sonic Generations", `last played: ${home[0].rows}`);
     expect(home[1].rows.join(" | ") === "Open a game | Game folders1 folder | Installed content",
       `under Manage: ${home[1].rows}`);
@@ -258,7 +260,6 @@ const tests = {
       "Open a game has no disc");
     // Every game, the recent ones too, A to Z, each disc named.
     const games = home[2].rows;
-    const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
     expect(games.length === count, `${games.length} of ${count} games listed`);
     const sorted = [...games].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     expect(JSON.stringify(games) === JSON.stringify(sorted), `not A to Z: ${games}`);
@@ -300,7 +301,28 @@ const tests = {
     await choose("List on Home");
     expect((await page.eval("localStorage.getItem('macxenos-game-list')")) === null, "the default was kept");
     await page.open(base, "#home");
-    expect(sections(await page.eval(homeGroups)) === "Last played | Manage | All games", "All games did not come back");
+    expect(sections(await page.eval(homeGroups)) === `Last played | Manage | All games (${count})`,
+      "All games did not come back");
+  },
+
+  async "Home sets Last played aside while a game runs, and brings it back once it is quit"(page, base) {
+    await page.open(base, "#home");
+    const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
+    const playing = (open) =>
+      page.eval(`import("/src/mock.ts").then(({ mockState }) => {
+        const state = mockState();
+        state.titleOpen = ${open};
+        state.titleName = ${open} ? "Sonic Generations" : "";
+        window.__xeniaReceive(JSON.stringify(state));
+      })`);
+    const sections = async () => {
+      await page.eval("new Promise((r) => setTimeout(r, 150))");
+      return (await page.eval(homeGroups)).map((group) => group.section).join(" | ");
+    };
+    await playing(true);
+    expect((await sections()) === `Now playing | Manage | All games (${count})`, `while playing: ${await sections()}`);
+    await playing(false);
+    expect((await sections()) === `Last played | Manage | All games (${count})`, `once quit: ${await sections()}`);
   },
 
   async "X sorts All Games alphabetically and remembers it"(page, base) {
@@ -403,7 +425,8 @@ const tests = {
     const heading = await page.eval(
       "[...document.querySelectorAll('.blade[data-state=open] .menu-section')].map((e) => e.textContent).find((x) => x.startsWith('[Åļļ'))"
     );
-    expect(heading === "[Åļļ ĝåɱéš]", `All games heading reads ${heading}`);
+    const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
+    expect(heading === `[Åļļ ĝåɱéš (${count})]`, `All games heading reads ${heading}`);
     await page.eval("localStorage.removeItem('macxenos-language')");
     await page.open(base, "#home");
     expect((await page.eval(focusedRow)) !== undefined, "page did not come back");

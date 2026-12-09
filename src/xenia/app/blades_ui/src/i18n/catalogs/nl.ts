@@ -92,6 +92,7 @@ export default {
   "home.more": "Meer",
   "home.manage": "Beheren",
   "home.allGames": "Alle games",
+  "home.allGames.count": "Alle games ({count})",
   "home.allGames.detail": "Elke game in je gamemappen en elke game die je hier hebt gespeeld, met je prestaties per game.",
   "home.allGames.sortHint": "Daar sorteert X ze op naam of op wanneer je ze het laatst speelde, in beide richtingen. Y toont ze als kaarten.",
   "home.allGames.addHint": "Voeg de mappen met je games hieronder toe bij Gamemappen.",

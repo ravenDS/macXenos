@@ -92,6 +92,7 @@ export default {
   "home.more": "Lisää",
   "home.manage": "Hallinta",
   "home.allGames": "Kaikki pelit",
+  "home.allGames.count": "Kaikki pelit ({count})",
   "home.allGames.detail": "Jokainen peli pelikansioissasi ja jokainen täällä pelaamasi peli, kunkin saavutuksineen.",
   "home.allGames.sortHint": "X lajittelee ne siellä nimen tai viimeisimmän pelikerran mukaan, kumpaan suuntaan tahansa. Y näyttää ne kortteina.",
   "home.allGames.addHint": "Lisää pelisi sisältävät kansiot alempana kohdassa Pelikansiot.",

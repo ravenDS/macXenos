@@ -93,6 +93,7 @@ export const en = {
   "home.more": "More",
   "home.manage": "Manage",
   "home.allGames": "All games",
+  "home.allGames.count": "All games ({count})",
   "home.allGames.detail": "Every game in your game folders and every game you have played here, with your achievements in each.",
   "home.allGames.sortHint": "X there sorts them by name or by when you last played, either way round. Y shows them as cards.",
   "home.allGames.addHint": "Add the folders that hold your games under Game folders, below.",

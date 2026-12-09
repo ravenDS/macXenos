@@ -92,6 +92,7 @@ export default {
   "home.more": "更多",
   "home.manage": "管理",
   "home.allGames": "所有游戏",
+  "home.allGames.count": "所有游戏（{count}）",
   "home.allGames.detail": "你的游戏文件夹中的每款游戏，以及你在这里玩过的每款游戏，并附有各游戏的成就。",
   "home.allGames.sortHint": "在那里按 X 可按名称或上次游玩时间排序，正序或倒序均可。按 Y 以卡片显示。",
   "home.allGames.addHint": "请在下方的“游戏文件夹”中添加存放游戏的文件夹。",

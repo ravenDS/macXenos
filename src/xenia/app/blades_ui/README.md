@@ -22,9 +22,10 @@ hash picks the blade and, optionally, the row: `#controller/hotkeys`.
 ## All Games and game folders
 
 Home lists every game in the user's game folders plus every game played
-here, A to Z, under an All games heading at its end, each a row like a recent
-game's (A plays it, X opens its options), with the one played last above,
-under Last played. Between them, under Manage, are Open a game, Game folders
+here, A to Z, under an All games heading at its end that says how many there
+are, each a row like a recent game's (A plays it, X opens its options), with
+the one played last above, under Last played, which gives way to Now playing
+while a game runs. Between them, under Manage, are Open a game, Game folders
 and Installed content, whose pane holds Install content and Manage content.
 With System > Game list on Library blade, Home is as it was: eight recent
 games, then under More, All games, Open a game, Game folders, Install content

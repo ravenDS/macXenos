@@ -92,6 +92,7 @@ export default {
   "home.more": "더 보기",
   "home.manage": "관리",
   "home.allGames": "모든 게임",
+  "home.allGames.count": "모든 게임 ({count})",
   "home.allGames.detail": "게임 폴더에 있는 모든 게임과 이곳에서 플레이한 모든 게임을 각 게임의 업적과 함께 표시합니다.",
   "home.allGames.sortHint": "그 화면에서 X를 누르면 이름순 또는 최근 플레이순으로, 정방향이나 역방향으로 정렬합니다. Y를 누르면 카드로 표시합니다.",
   "home.allGames.addHint": "아래의 게임 폴더에서 게임이 들어 있는 폴더를 추가하십시오.",

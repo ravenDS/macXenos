@@ -46,10 +46,11 @@ your games. On the **Home** blade, choose **Game folders**, then
 it finds under **All games**, with its icon. Choose **Refresh folders**
 after you add new games.
 
-**All games** is at the end of Home, A to Z, with the game you played last
-above it, under **Last played**. To keep your games on a blade of their own
-instead, as on the Xbox 360, choose **Library blade** under
-**System > Game list**.
+**All games** is at the end of Home, A to Z, its heading saying how many
+there are, with the game you played last above it, under **Last played**
+(while a game is running, **Now playing** takes its place). To keep your
+games on a blade of their own instead, as on the Xbox 360, choose
+**Library blade** under **System > Game list**.
 
 You can also start a game with **File > Open**, or from Terminal:
 

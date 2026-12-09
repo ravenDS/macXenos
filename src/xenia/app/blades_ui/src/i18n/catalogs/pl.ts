@@ -92,6 +92,7 @@ export default {
   "home.more": "Więcej",
   "home.manage": "Zarządzanie",
   "home.allGames": "Wszystkie gry",
+  "home.allGames.count": "Wszystkie gry ({count})",
   "home.allGames.detail": "Każda gra z folderów gier i każda gra, w którą tu grano, wraz z osiągnięciami w każdej z nich.",
   "home.allGames.sortHint": "X sortuje je tam według nazwy lub daty ostatniej gry, w obu kierunkach. Y pokazuje je jako kafelki.",
   "home.allGames.addHint": "Dodaj foldery z grami poniżej, w sekcji „Foldery gier”.",
