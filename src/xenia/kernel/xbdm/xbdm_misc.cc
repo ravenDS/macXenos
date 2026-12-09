@@ -28,8 +28,10 @@ DEFINE_int32(
     "xbdm.xex is only loaded for a development or test kit.",
     "Kernel");
 // Retail by default, as in Xenia Canary and Edge ("Added cvar for loading
-// XDBM"). Configs written with the old development kit default move to it.
-UPDATE_from_int32(console_type, 2026, 12, 5, 0, 0);
+// XDBM"). Configs written with the old development kit default move to it,
+// those upstream macXenos 1.2 writes too: they carry its last update date,
+// 2026-12-06 18, so this one comes an hour later.
+UPDATE_from_int32(console_type, 2026, 12, 6, 19, 0);
 
 namespace xe {
 namespace kernel {
