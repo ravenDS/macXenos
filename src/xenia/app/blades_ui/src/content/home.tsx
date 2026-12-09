@@ -276,9 +276,9 @@ function gameRow(id: string, title: RecentTitle, label: string, section?: string
   };
 }
 
-/** How many recent games Home shows: three above the list of every game, or
-    eight when the games are on the game library's own blade. */
-const RECENT_GAMES: Record<GameListPref, number> = { home: 3, blade: 8 };
+/** How many recent games Home shows: the one played last, above the list of
+    every game, or eight when the games are on the game library's own blade. */
+const RECENT_GAMES: Record<GameListPref, number> = { home: 1, blade: 8 };
 
 /** "Guide on a controller, F6 or ⌘," — how to bring the dashboard back. */
 export function dashboardShortcuts(state: NativeState): string {
@@ -294,6 +294,9 @@ export function dashboardShortcuts(state: NativeState): string {
 
 export function home(state: NativeState, gameList: GameListPref): BladeDef {
   const menu: MenuItem[] = [];
+  // Every game listed on Home (Dashboard › Game list); otherwise the games
+  // are on the library's blade, and Home is as it always was.
+  const listed = gameList === "home";
 
   if (state.titleOpen) {
     menu.push(
@@ -336,14 +339,13 @@ export function home(state: NativeState, gameList: GameListPref): BladeDef {
   }
 
   state.recentTitles.slice(0, RECENT_GAMES[gameList]).forEach((title, index) => {
-    const section = index === 0 ? t("home.recentGames") : undefined;
+    const section = index === 0 ? t(listed ? "home.lastPlayed" : "home.recentGames") : undefined;
     menu.push(gameRow(`recent-${index}`, title, title.name || fileName(title.path), section));
   });
 
   // The rows under More, as they always were with the library blade. With
   // every game listed on Home, they go under Manage instead, Open a game has
   // a disc, and installing and managing content share one row.
-  const listed = gameList === "home";
   const rows: MenuItem[] = [];
   // The way into the game library, when the games are kept there.
   if (!listed) {

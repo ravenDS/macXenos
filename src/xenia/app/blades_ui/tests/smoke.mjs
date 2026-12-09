@@ -209,12 +209,12 @@ const tests = {
     expect((await page.eval("document.activeElement?.textContent")).startsWith("All games"), "focus did not return");
   },
 
-  async "Home lists every game under the three most recent, and Game list brings back the library's blade"(page, base) {
+  async "Home lists every game under the one played last, and Game list brings back the library's blade"(page, base) {
     await page.open(base, "#home");
     let home = await page.eval(homeGroups);
     const sections = (groups) => groups.map((group) => group.section).join(" | ");
-    expect(sections(home) === "Recent games | Manage | All games", `headings: ${sections(home)}`);
-    expect(home[0].rows.join(" | ") === "Sonic Generations | Just Cause 2 | Viva Piñata", `recent: ${home[0].rows}`);
+    expect(sections(home) === "Last played | Manage | All games", `headings: ${sections(home)}`);
+    expect(home[0].rows.join(" | ") === "Sonic Generations", `last played: ${home[0].rows}`);
     expect(home[1].rows.join(" | ") === "Open a game | Game folders1 folder | Installed content",
       `under Manage: ${home[1].rows}`);
     // Open a game has a game's disc (Just Cause 2 has no icon of its own).
@@ -261,7 +261,7 @@ const tests = {
     await choose("List on Home");
     expect((await page.eval("localStorage.getItem('macxenos-game-list')")) === null, "the default was kept");
     await page.open(base, "#home");
-    expect(sections(await page.eval(homeGroups)) === "Recent games | Manage | All games", "All games did not come back");
+    expect(sections(await page.eval(homeGroups)) === "Last played | Manage | All games", "All games did not come back");
   },
 
   async "X sorts All Games alphabetically and remembers it"(page, base) {
@@ -815,8 +815,8 @@ const tests = {
     expect((await page.eval(pane)).includes("Disc1 of 2"), `Red Dead: ${await page.eval(pane)}`);
     expect((await page.eval(pane)).includes("RegionNTSC-U"), `Red Dead region: ${await page.eval(pane)}`);
     expect(!(await page.eval(pane)).includes("Choose to play"), "the pane still says how to play");
-    await page.open(base, "#home/recent-2");
-    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    await page.open(base, "#home");
+    await focusRow(page, "Viva Piñata");
     expect((await page.eval(pane)).includes("RegionNTSC-U/PAL"), `Viva Piñata region: ${await page.eval(pane)}`);
   },
 
@@ -850,15 +850,15 @@ const tests = {
   },
 
   async "Game patches lists a game's files, turns a patch on with A, and makes a file for a game with none"(page, base) {
-    const open = async (row) => {
-      await page.open(base, `#home/${row}`);
-      await page.eval("new Promise((r) => setTimeout(r, 300))");
+    const open = async (name) => {
+      await page.open(base, "#home");
+      await focusRow(page, name);
       await page.key("x");
       await page.key("ArrowDown");
       await page.key("Enter");
       await page.eval("new Promise((r) => setTimeout(r, 400))");
     };
-    await open("recent-0");
+    await open("Sonic Generations");
     const title = "document.querySelector('.subblade h2')?.textContent";
     const names = "[...document.querySelectorAll('.subblade .subblade-name')].map((e) => e.textContent).join(' | ')";
     const switches = "[...document.querySelectorAll('.subblade .patch-switch')].map((e) => e.textContent).join(' | ')";
@@ -875,7 +875,7 @@ const tests = {
     expect((await page.eval(subLegend)).includes("Turn off"), `legend after A: ${await page.eval(subLegend)}`);
     // Viva Piñata: its title ID from its file, and no patch file until now.
     await page.key("b");
-    await open("recent-2");
+    await open("Viva Piñata");
     expect((await page.eval(names)) === "4D5307D3 - Viva Piñata", `made: ${await page.eval(names)}`);
     const sub = "document.querySelector('.subblade .subblade-sub')?.textContent";
     expect((await page.eval(sub)) === "No patches yet", `made file: ${await page.eval(sub)}`);

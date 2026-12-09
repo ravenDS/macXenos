@@ -21,7 +21,7 @@ import { AVAILABLE, LOCALES, PSEUDO, setLanguageChoice, t, type LanguageChoice, 
  *           Xbox 360's did; "still" holds it. Reduced motion always holds
  *           it (data-background, blade.css and dashboard-field.tsx)
  *   gameList  where the games are listed: "home" lists every one at the
- *           end of Home, with the three most recent above; "blade" keeps
+ *           end of Home, with the one played last above; "blade" keeps
  *           them on the game library's own blade, opened from Home's All
  *           games row, with eight recent games on Home (home.tsx)
  */
