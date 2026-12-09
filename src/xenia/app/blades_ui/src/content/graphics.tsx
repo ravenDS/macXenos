@@ -346,7 +346,7 @@ export function graphics(state: NativeState): BladeDef {
           <Check name="fullscreen" label={t("graphics.startAppInFullScreen")} />
           <p className="pref-group">{t("graphics.windowSize.heading")}</p>
           <Options name="window_guest_resolution_mode" title={t("graphics.windowSize")} options={WINDOW_SIZING} />
-          <NextLaunchNote names={["fullscreen", "window_guest_resolution_mode"]} />
+          <NextLaunchNote names={["window_guest_resolution_mode"]} whenChanged />
         </>
       )
     },

@@ -523,7 +523,11 @@ bool BladesModel::HasRestartRequiredSettingChanges() const {
   if (baseline_.empty() || !cvar::ConfigVars) {
     return false;
   }
-  // Kept in sync with NEXT_LAUNCH in blades_ui/src/ui/settings-controls.tsx.
+  // The NEXT_LAUNCH settings (blades_ui/src/ui/settings-controls.tsx) read
+  // only as macXenos starts. Not "Start app in full screen" (fullscreen): a
+  // relaunch keeps the window as it is (--relaunch_window), so it would not
+  // apply; nor the window size when a game starts
+  // (window_guest_resolution_mode), read as each game starts.
   static const char* const kRestartSettings[] = {
       "gpu",
       "vsync",
@@ -531,8 +535,6 @@ bool BladesModel::HasRestartRequiredSettingChanges() const {
       "draw_resolution_scale_x",
       "draw_resolution_scale_y",
       "anisotropic_override",
-      "fullscreen",
-      "window_guest_resolution_mode",
       "metal_msaa_clear_fold",
       "metal_memexport_raster_mode",
       "metal_stencil_export",
@@ -556,6 +558,8 @@ bool BladesModel::HasRestartRequiredSettingChanges() const {
       "ignore_thread_affinities",
       "ignore_trap_instructions",
       "disable_context_promotion",
+      // Whether xbdm.xex loads, decided as the kernel starts.
+      "console_type",
   };
   for (const char* name : kRestartSettings) {
     auto base_it = baseline_.find(name);
