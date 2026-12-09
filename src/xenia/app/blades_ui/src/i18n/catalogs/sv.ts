@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Nere i mitten",
   "pref.notifications.bottom.short": "Nere",
   "pref.notifications.bottom-right": "Nere till höger",
+  "pref.gameList": "Spellista",
+  "pref.gameList.home": "Lista på Hem",
+  "pref.gameList.blade": "Biblioteksblad",
   "pref.language": "Instrumentpanelens språk",
   "pref.language.system": "Samma som min Mac",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Försök igen",
   "dashboard.pause": "Pausa spel",
   "dashboard.pause.detail": "Fryser spelet medan instrumentpanelen är öppen, så att inget händer i det förrän du går tillbaka. Spelen får också konsolens egen signal, som de flesta använder för att pausa sig själva.",
+  "dashboard.gameList.detail": "Lista på Hem visar alla spel längst ned på Hem, med dina tre senaste längre upp. Biblioteksblad samlar dem på ett eget blad, som öppnas från Alla spel, precis som på Xbox 360, och visar dina åtta senaste på Hem.",
   "dashboard.notifications": "Notiser",
   "dashboard.notifications.detail": "Var ”Inställningen sparad” visas. Xbox 360 visade den nere i mitten.",
   "dashboard.language.detail": "Språket i de här bladen. Spelen använder konsolens språk, under Språk och region.",

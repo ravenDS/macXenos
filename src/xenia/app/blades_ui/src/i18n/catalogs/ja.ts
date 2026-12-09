@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "下部中央",
   "pref.notifications.bottom.short": "下",
   "pref.notifications.bottom-right": "右下",
+  "pref.gameList": "ゲームリスト",
+  "pref.gameList.home": "ホームに一覧",
+  "pref.gameList.blade": "ライブラリブレード",
   "pref.language": "ダッシュボードの言語",
   "pref.language.system": "Macと同じ",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "再試行",
   "dashboard.pause": "ゲームを一時停止",
   "dashboard.pause.detail": "このダッシュボードを開いている間はゲームを停止し、戻るまでゲーム内で何も起こらないようにします。ゲームには本体からの通知も送られ、ほとんどのゲームはそれを受けて自ら一時停止します。",
+  "dashboard.gameList.detail": "「ホームに一覧」では、すべてのゲームをホームの最後に表示し、最近の3本をそれより上に表示します。「ライブラリブレード」では、Xbox 360と同じように、ゲームを「すべてのゲーム」から開く専用のブレードにまとめ、ホームには最近の8本を表示します。",
   "dashboard.notifications": "通知",
   "dashboard.notifications.detail": "「設定を保存しました」が表示される位置です。Xbox 360では下部中央に表示されていました。",
   "dashboard.language.detail": "これらのブレードの言語です。ゲームは「言語と地域」で設定した本体の言語を使います。",

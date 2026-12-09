@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Unten mittig",
   "pref.notifications.bottom.short": "Unten",
   "pref.notifications.bottom-right": "Unten rechts",
+  "pref.gameList": "Spieleliste",
+  "pref.gameList.home": "Liste auf Start",
+  "pref.gameList.blade": "Bibliotheks-Blade",
   "pref.language": "Dashboard-Sprache",
   "pref.language.system": "Wie auf meinem Mac",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Erneut versuchen",
   "dashboard.pause": "Spiele pausieren",
   "dashboard.pause.detail": "Hält das Spiel an, solange dieses Dashboard geöffnet ist, sodass darin nichts passiert, bis Sie zurückkehren. Spiele erhalten außerdem die Mitteilung der Konsole, mit der sich die meisten selbst pausieren.",
+  "dashboard.gameList.detail": "„Liste auf Start“ zeigt alle Spiele am Ende von „Start“, Ihre drei zuletzt gespielten weiter oben. „Bibliotheks-Blade“ legt sie auf ein eigenes Blade, das über „Alle Spiele“ geöffnet wird, wie auf der Xbox 360, und zeigt auf „Start“ Ihre acht zuletzt gespielten.",
   "dashboard.notifications": "Mitteilungen",
   "dashboard.notifications.detail": "Wo „Einstellung gespeichert“ erscheint. Die Xbox 360 zeigte es unten mittig.",
   "dashboard.language.detail": "Die Sprache dieser Blades. Spiele verwenden die Sprache der Konsole, unter „Sprache und Region“.",

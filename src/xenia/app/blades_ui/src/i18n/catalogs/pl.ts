@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Na dole pośrodku",
   "pref.notifications.bottom.short": "Na dole",
   "pref.notifications.bottom-right": "Na dole z prawej",
+  "pref.gameList": "Lista gier",
+  "pref.gameList.home": "Lista na karcie start",
+  "pref.gameList.blade": "Karta biblioteki",
   "pref.language": "Język pulpitu",
   "pref.language.system": "Jak na tym Macu",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Spróbuj ponownie",
   "dashboard.pause": "Wstrzymuj gry",
   "dashboard.pause.detail": "Zamraża grę, gdy ten pulpit jest otwarty, więc nic się w niej nie dzieje, dopóki nie wrócisz. Gry dostają też powiadomienie konsoli, którego większość używa, aby same się wstrzymać.",
+  "dashboard.gameList.detail": "Lista na karcie start pokazuje wszystkie gry na końcu karty start, a trzy ostatnie gry wyżej. Karta biblioteki umieszcza je na osobnej karcie, otwieranej z pozycji Wszystkie gry, jak na Xbox 360, a na karcie start pokazuje osiem ostatnich gier.",
   "dashboard.notifications": "Powiadomienia",
   "dashboard.notifications.detail": "Gdzie pojawia się „Zapisano ustawienie”. Xbox 360 pokazywał to na dole pośrodku.",
   "dashboard.language.detail": "Język tych kart. Gry używają języka konsoli, ustawianego w sekcji „Język i region”.",

@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "가운데 아래",
   "pref.notifications.bottom.short": "아래",
   "pref.notifications.bottom-right": "오른쪽 아래",
+  "pref.gameList": "게임 목록",
+  "pref.gameList.home": "홈에 목록 표시",
+  "pref.gameList.blade": "라이브러리 블레이드",
   "pref.language": "대시보드 언어",
   "pref.language.system": "Mac과 동일",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "다시 시도",
   "dashboard.pause": "게임 일시 정지",
   "dashboard.pause.detail": "이 대시보드가 열려 있는 동안 게임을 멈춰, 돌아갈 때까지 게임에서 아무 일도 일어나지 않게 합니다. 게임에는 콘솔 자체의 알림도 전달되며, 대부분의 게임은 이 알림을 받아 스스로 일시 정지합니다.",
+  "dashboard.gameList.detail": "홈에 목록 표시는 모든 게임을 홈 맨 아래에 표시하고, 최근 게임 3개를 그 위쪽에 표시합니다. 라이브러리 블레이드는 Xbox 360에서처럼 게임을 모든 게임에서 여는 별도의 블레이드에 모으고, 홈에는 최근 게임 8개를 표시합니다.",
   "dashboard.notifications": "알림",
   "dashboard.notifications.detail": "“설정 저장됨”이 표시되는 위치입니다. Xbox 360에서는 가운데 아래에 표시되었습니다.",
   "dashboard.language.detail": "이 블레이드의 언어입니다. 게임은 언어 및 지역에서 설정한 콘솔 언어를 사용합니다.",

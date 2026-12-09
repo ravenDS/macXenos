@@ -1,10 +1,11 @@
 import type { BladeDef } from "../ui/blade";
 import type { MenuItem } from "../ui/blade-menu";
 import { AppIcon } from "../ui/app-icon";
-import { openAllGames } from "../ui/all-games";
+import { openAllGames, sorted, titleOf } from "../ui/all-games";
 import { formatBytes, openManageContent } from "../ui/manage-content";
 import { openFolderEditor } from "../ui/folder-editor";
 import { openGamePatches } from "../ui/game-patches";
+import type { GameListPref } from "../ui/preferences";
 import { ScanProgress } from "../ui/scan-progress";
 import { showToast } from "../ui/toast";
 import {
@@ -20,8 +21,9 @@ import { formatDate, formatList, formatNumber, t, type MessageKey } from "../i18
 
 /* ==========================================================================
    Home: the dashboard you land on, as the console's own was. What is
-   playing, the games you played last, and the way to start another. Rows
-   here do something when chosen (A), rather than opening options.
+   playing, the games you played last, the way to start another, and (as
+   Dashboard › Game list chooses) every game. Rows here do something when
+   chosen (A), rather than opening options.
    ========================================================================== */
 
 export function whenPlayed(seconds: number): string {
@@ -101,7 +103,7 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-/* --- A recent game's details and patches ----------------------------------- */
+/* --- A game's details and patches ------------------------------------------ */
 
 const hex8 = (value: number) => (value >>> 0).toString(16).toUpperCase().padStart(8, "0");
 
@@ -199,8 +201,8 @@ function InstalledContentBlock({ title, details }: { title: RecentTitle; details
   );
 }
 
-/** What a recent game's file says of it, its patches and its content. */
-function RecentGamePane({ title }: { title: RecentTitle }) {
+/** What a game's file says of it, its patches and its content. */
+function GamePane({ title }: { title: RecentTitle }) {
   const { gameDetails, titleOpen } = useNative();
   const details = gameDetails?.path === title.path ? gameDetails : null;
   const info = details?.info ?? null;
@@ -233,7 +235,7 @@ function RecentGamePane({ title }: { title: RecentTitle }) {
   );
   return (
     <>
-      <p>{whenPlayed(title.lastPlayed)}</p>
+      <p>{title.lastPlayed ? whenPlayed(title.lastPlayed) : t("played.never")}</p>
       <p className="menu-spec m-0 text-[0.78em] [overflow-wrap:anywhere]">{title.path}</p>
       {about.length || ids.length ? (
         // One list, so both groups' values line up.
@@ -256,6 +258,28 @@ function RecentGamePane({ title }: { title: RecentTitle }) {
   );
 }
 
+/** A game's row: its icon and name, and its details in the pane. A plays
+    it; X opens its options. */
+function gameRow(id: string, title: RecentTitle, label: string, section?: string): MenuItem {
+  return {
+    id,
+    section,
+    label,
+    glyph: "disc",
+    image: title.icon || undefined,
+    feature: title.icon ? <GameArt icon={title.icon} name={label} /> : undefined,
+    heading: label,
+    detail: <GamePane title={title} />,
+    onSelect: () => send({ op: "launch", path: title.path }),
+    onFocus: () => askDetails(title),
+    paneOptions: t("legend.gameOptions")
+  };
+}
+
+/** How many recent games Home shows: three above the list of every game, or
+    eight when the games are on the game library's own blade. */
+const RECENT_GAMES: Record<GameListPref, number> = { home: 3, blade: 8 };
+
 /** "Guide on a controller, F6 or ⌘," — how to bring the dashboard back. */
 export function dashboardShortcuts(state: NativeState): string {
   const ways: string[] = [];
@@ -268,7 +292,7 @@ export function dashboardShortcuts(state: NativeState): string {
   return formatList(ways, "disjunction");
 }
 
-export function home(state: NativeState): BladeDef {
+export function home(state: NativeState, gameList: GameListPref): BladeDef {
   const menu: MenuItem[] = [];
 
   if (state.titleOpen) {
@@ -311,26 +335,16 @@ export function home(state: NativeState): BladeDef {
     );
   }
 
-  state.recentTitles.slice(0, 8).forEach((title, index) => {
-    menu.push({
-      id: `recent-${index}`,
-      section: index === 0 ? t("home.recentGames") : undefined,
-      label: title.name || fileName(title.path),
-      glyph: "disc",
-      image: title.icon || undefined,
-      feature: title.icon ? <GameArt icon={title.icon} name={title.name} /> : undefined,
-      heading: title.name || fileName(title.path),
-      detail: <RecentGamePane title={title} />,
-      onSelect: () => send({ op: "launch", path: title.path }),
-      onFocus: () => askDetails(title),
-      paneOptions: t("legend.gameOptions")
-    });
+  state.recentTitles.slice(0, RECENT_GAMES[gameList]).forEach((title, index) => {
+    const section = index === 0 ? t("home.recentGames") : undefined;
+    menu.push(gameRow(`recent-${index}`, title, title.name || fileName(title.path), section));
   });
 
-  menu.push(
-    {
+  const more: MenuItem[] = [];
+  // The way into the game library, when the games are kept there.
+  if (gameList === "blade") {
+    more.push({
       id: "all-games",
-      section: t("home.more"),
       label: t("home.allGames"),
       glyph: "blocks",
       value: state.allGames.length ? <>{state.allGames.length}</> : undefined,
@@ -346,10 +360,10 @@ export function home(state: NativeState): BladeDef {
         </>
       ),
       onSelect: openAllGames
-    }
-  );
+    });
+  }
 
-  menu.push(
+  more.push(
     {
       id: "open",
       label: t("home.open"),
@@ -386,8 +400,16 @@ export function home(state: NativeState): BladeDef {
       heading: t("home.manageContent"),
       detail: <p>{t("home.manageContent.detail")}</p>,
       onSelect: openManageContent
-    },
+    }
   );
+  menu.push({ ...more[0], section: t("home.more") }, ...more.slice(1));
+
+  // Every game, A to Z, the recent ones too, under everything else.
+  if (gameList === "home") {
+    sorted(state.allGames, "alpha").forEach((game, index) => {
+      menu.push(gameRow(`game-${index}`, game, titleOf(game), index === 0 ? t("home.allGames") : undefined));
+    });
+  }
 
   return {
     id: "home",

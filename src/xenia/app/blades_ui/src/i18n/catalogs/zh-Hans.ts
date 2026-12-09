@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "底部居中",
   "pref.notifications.bottom.short": "底部",
   "pref.notifications.bottom-right": "右下",
+  "pref.gameList": "游戏列表",
+  "pref.gameList.home": "在主页列出",
+  "pref.gameList.blade": "游戏库页面",
   "pref.language": "仪表板语言",
   "pref.language.system": "与我的 Mac 相同",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "重试",
   "dashboard.pause": "暂停游戏",
   "dashboard.pause.detail": "仪表板打开期间冻结游戏，在你返回之前游戏中不会发生任何事。游戏也会收到主机本身的通知，大多数游戏会借此自行暂停。",
+  "dashboard.gameList.detail": "“在主页列出”会在主页末尾列出所有游戏，最近玩过的 3 款显示在上方。“游戏库页面”会像 Xbox 360 一样，把游戏放在从“所有游戏”打开的单独页面中，主页则显示最近玩过的 8 款。",
   "dashboard.notifications": "通知",
   "dashboard.notifications.detail": "“设置已保存”出现的位置。Xbox 360 将它显示在底部居中。",
   "dashboard.language.detail": "这些页面的语言。游戏使用主机的语言，位于“语言与地区”中。",

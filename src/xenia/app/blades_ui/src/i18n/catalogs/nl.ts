@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Midden onder",
   "pref.notifications.bottom.short": "Onder",
   "pref.notifications.bottom-right": "Rechtsonder",
+  "pref.gameList": "Gamelijst",
+  "pref.gameList.home": "Lijst op Start",
+  "pref.gameList.blade": "Bibliotheekblade",
   "pref.language": "Dashboardtaal",
   "pref.language.system": "Zelfde als mijn Mac",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Probeer opnieuw",
   "dashboard.pause": "Pauzeer games",
   "dashboard.pause.detail": "Bevriest de game zolang dit dashboard open is, zodat er niets in gebeurt tot je teruggaat. Games krijgen ook de eigen melding van de console, die de meeste gebruiken om zichzelf te pauzeren.",
+  "dashboard.gameList.detail": "Lijst op Start toont alle games onderaan Start, met je drie recentste games hogerop. Bibliotheekblade zet ze op een eigen blade, te openen via Alle games, zoals op de Xbox 360, en toont je acht recentste games op Start.",
   "dashboard.notifications": "Meldingen",
   "dashboard.notifications.detail": "Waar “Instelling bewaard” verschijnt. De Xbox 360 toonde het onderaan in het midden.",
   "dashboard.language.detail": "De taal van deze blades. Games gebruiken de taal van de console, onder Taal en regio.",

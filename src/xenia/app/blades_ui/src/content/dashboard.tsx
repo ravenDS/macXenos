@@ -181,6 +181,20 @@ export function dashboard(state: NativeState): BladeDef {
         )
       },
       {
+        // Every game on Home (home.tsx), or on the game library's own blade.
+        id: "game-list",
+        label: t("pref.gameList"),
+        glyph: "blocks",
+        value: <PreferenceValue pref="gameList" />,
+        heading: t("pref.gameList"),
+        detail: (
+          <>
+            <p>{t("dashboard.gameList.detail")}</p>
+            <PreferenceOptions pref="gameList" />
+          </>
+        )
+      },
+      {
         id: "notifications",
         label: t("dashboard.notifications"),
         glyph: "bell",

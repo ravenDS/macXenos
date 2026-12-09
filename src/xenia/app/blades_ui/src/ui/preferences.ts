@@ -20,6 +20,10 @@ import { AVAILABLE, LOCALES, PSEUDO, setLanguageChoice, t, type LanguageChoice, 
  *   background  "shifting": the open blade's light drifts slowly, as the
  *           Xbox 360's did; "still" holds it. Reduced motion always holds
  *           it (data-background, blade.css and dashboard-field.tsx)
+ *   gameList  where the games are listed: "home" lists every one at the
+ *           end of Home, with the three most recent above; "blade" keeps
+ *           them on the game library's own blade, opened from Home's All
+ *           games row, with eight recent games on Home (home.tsx)
  */
 
 export type ColorVisionPref = "off" | "red-green" | "blue-yellow";
@@ -29,6 +33,7 @@ export type BackgroundPref = "shifting" | "still";
 export type SoundPref = "off" | "on";
 export type VolumePref = "normal" | "soft" | "softer" | "quiet";
 export type OverridePref = "off" | "on";
+export type GameListPref = "home" | "blade";
 export type NotificationPref =
   | "top-left"
   | "top"
@@ -47,6 +52,7 @@ export type Preferences = {
   volume: VolumePref;
   motionOverride: OverridePref;
   notifications: NotificationPref;
+  gameList: GameListPref;
 };
 
 export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
@@ -58,7 +64,8 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   sound: "macxenos-sound",
   volume: "macxenos-volume",
   motionOverride: "macxenos-motion-override",
-  notifications: "macxenos-notifications"
+  notifications: "macxenos-notifications",
+  gameList: "macxenos-game-list"
 };
 
 const DEFAULTS: Preferences = {
@@ -70,7 +77,8 @@ const DEFAULTS: Preferences = {
   sound: "on",
   volume: "soft",
   motionOverride: "off",
-  notifications: "bottom"
+  notifications: "bottom",
+  gameList: "home"
 };
 
 const ALLOWED: { [K in keyof Preferences]: readonly Preferences[K][] } = {
@@ -82,7 +90,8 @@ const ALLOWED: { [K in keyof Preferences]: readonly Preferences[K][] } = {
   sound: ["off", "on"],
   volume: ["normal", "soft", "softer", "quiet"],
   motionOverride: ["off", "on"],
-  notifications: ["top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"]
+  notifications: ["top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"],
+  gameList: ["home", "blade"]
 };
 
 /** The settings offered as a row of options (the override is a checkbox). */
@@ -148,6 +157,10 @@ export const PREFERENCE_CHOICES: { [K in ChoicePref]: Choice<K>[] } = {
     { value: "bottom-left", label: "pref.notifications.bottom-left" },
     { value: "bottom", label: "pref.notifications.bottom", short: "pref.notifications.bottom.short" },
     { value: "bottom-right", label: "pref.notifications.bottom-right" }
+  ],
+  gameList: [
+    { value: "home", label: "pref.gameList.home" },
+    { value: "blade", label: "pref.gameList.blade" }
   ]
 };
 
@@ -160,7 +173,8 @@ export const PREFERENCE_NAMES: Record<keyof Preferences, MessageKey> = {
   sound: "pref.sound",
   volume: "pref.volume",
   motionOverride: "pref.motionOverride",
-  notifications: "pref.notifications"
+  notifications: "pref.notifications",
+  gameList: "pref.gameList"
 };
 
 /** "Theme: Night", for the Preference saved toast. */

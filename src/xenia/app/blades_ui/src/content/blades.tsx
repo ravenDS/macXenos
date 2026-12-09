@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import type { BladeDef } from "../ui/blade";
 import { send, type NativeState } from "../native";
+import type { GameListPref } from "../ui/preferences";
 import { NEXT_LAUNCH } from "../ui/settings-controls";
 import { advanced } from "./advanced";
 import { audio } from "./audio";
@@ -37,9 +38,9 @@ function audioAndCpu(state: NativeState): BladeDef {
   };
 }
 
-export function buildBlades(state: NativeState): BladeDef[] {
+export function buildBlades(state: NativeState, gameList: GameListPref): BladeDef[] {
   const blades = [
-    home(state),
+    home(state, gameList),
     graphics(state),
     controller(state),
     audioAndCpu(state),

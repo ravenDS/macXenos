@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Alhaalla keskellä",
   "pref.notifications.bottom.short": "Alhaalla",
   "pref.notifications.bottom-right": "Alhaalla oikealla",
+  "pref.gameList": "Peliluettelo",
+  "pref.gameList.home": "Lista Kodissa",
+  "pref.gameList.blade": "Kirjastovälilehti",
   "pref.language": "Koontinäytön kieli",
   "pref.language.system": "Sama kuin Macissa",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Yritä uudelleen",
   "dashboard.pause": "Pysäytä pelit",
   "dashboard.pause.detail": "Pysäyttää pelin, kun tämä koontinäyttö on auki, joten pelissä ei tapahdu mitään ennen kuin palaat. Peli saa myös konsolin oman ilmoituksen, jonka useimmat käyttävät pysäyttääkseen itsensä.",
+  "dashboard.gameList.detail": "Lista Kodissa näyttää kaikki pelit Kodin lopussa ja kolme viimeisintä peliäsi ylempänä. Kirjastovälilehti kokoaa ne omalle välilehdelleen, joka avataan kohdasta Kaikki pelit, kuten Xbox 360:llä, ja näyttää Kodissa kahdeksan viimeisintä peliäsi.",
   "dashboard.notifications": "Ilmoitukset",
   "dashboard.notifications.detail": "Missä ”Asetus tallennettu” näkyy. Xbox 360 näytti sen alhaalla keskellä.",
   "dashboard.language.detail": "Näiden välilehtien kieli. Pelit käyttävät konsolin kieltä, joka on kohdassa Kieli ja alue.",

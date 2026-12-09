@@ -24,6 +24,30 @@ async function downTo(page, label, limit = 30) {
   throw new Error(`no row "${label}"`);
 }
 
+/** Puts the cursor on the open blade's row named `label` (its last, for a
+    game both recent and in All games), as ↑ ↓ would, and lets its pane fill. */
+async function focusRow(page, label) {
+  // Headless, a page only hears focus events with focus emulated.
+  await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const found = await page.eval(`(() => {
+    const rows = [...document.querySelectorAll('.blade[data-state=open] .menu-row')].filter((row) => row.textContent === ${JSON.stringify(label)});
+    rows.at(-1)?.focus();
+    return rows.length;
+  })()`);
+  expect(found > 0, `no row "${label}"`);
+  await page.eval("new Promise((r) => setTimeout(r, 300))");
+}
+
+/** Home's rows under each of its headings: [{ section, rows }]. */
+const homeGroups = `(() => {
+  const groups = [];
+  for (const item of document.querySelectorAll('.blade[data-state=open] .menu-list > li')) {
+    if (item.classList.contains('menu-section')) groups.push({ section: item.textContent, rows: [] });
+    else groups.at(-1)?.rows.push(item.querySelector('.menu-row')?.textContent);
+  }
+  return groups;
+})()`;
+
 const tests = {
   async "Translated controller bindings stay readable while capturing"(page, base) {
     await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -150,6 +174,8 @@ const tests = {
 
   async "All games opens from Home and goes back to its row"(page, base) {
     await page.open(base, "#home");
+    await page.eval("localStorage.setItem('macxenos-game-list', 'blade')");
+    await page.open(base, "#home");
     await downTo(page, "All games");
     await page.key("Enter");
     await page.eval("new Promise((r) => setTimeout(r, 300))");
@@ -168,6 +194,52 @@ const tests = {
     await page.eval("new Promise((r) => setTimeout(r, 700))");
     expect(!(await page.eval("!!document.querySelector('.subblade-layer')")), "B did not close All Games");
     expect((await page.eval("document.activeElement?.textContent")).startsWith("All games"), "focus did not return");
+  },
+
+  async "Home lists every game under the three most recent, and Game list brings back the library's blade"(page, base) {
+    await page.open(base, "#home");
+    let home = await page.eval(homeGroups);
+    const sections = (groups) => groups.map((group) => group.section).join(" | ");
+    expect(sections(home) === "Recent games | More | All games", `headings: ${sections(home)}`);
+    expect(home[0].rows.join(" | ") === "Sonic Generations | Just Cause 2 | Viva Piñata", `recent: ${home[0].rows}`);
+    expect(!home[1].rows.some((row) => row.startsWith("All games")), `More still has All games: ${home[1].rows}`);
+    // Every game, the recent ones too, A to Z, each disc named.
+    const games = home[2].rows;
+    const count = await page.eval("import('/src/native.ts').then(({ getNative }) => getNative().allGames.length)");
+    expect(games.length === count, `${games.length} of ${count} games listed`);
+    const sorted = [...games].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    expect(JSON.stringify(games) === JSON.stringify(sorted), `not A to Z: ${games}`);
+    expect(games.includes("Sonic Generations") && games.includes("Final Fantasy XIII (Disc 2)"), `games: ${games}`);
+    // A game's pane there, and A plays it.
+    await focusRow(page, "Alan Wake");
+    const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
+    expect((await page.eval(pane)).startsWith("Alan WakeNot played yet/Volumes/"), `pane: ${await page.eval(pane)}`);
+    await page.eval("window.webkit = { messageHandlers: { xenia: { postMessage: (m) => (window.sent ??= []).push(m) } } }");
+    await page.key("Enter");
+    const sent = await page.eval("JSON.stringify((window.sent ?? []).filter((m) => m.op === 'launch'))");
+    await page.eval("delete window.webkit");
+    expect(sent === JSON.stringify([{ op: "launch", path: "/Volumes/Plex/Emulation/Xbox 360 Decompressed/Alan Wake.iso" }]),
+      `sent ${sent}`);
+    // System › Dashboard › Game list: Library blade.
+    await page.open(base, "#system/game-list");
+    const row = "document.querySelector('.blade[data-state=open] .menu-row[data-focused=true]')?.textContent";
+    expect((await page.eval(row)) === "Game listList on Home", `row reads ${await page.eval(row)}`);
+    const choose = (label) =>
+      page.eval(`[...document.querySelectorAll('.blade[data-state=open] .menu-detail:not([hidden]) [role=radio]')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+    await choose("Library blade");
+    expect((await page.eval("localStorage.getItem('macxenos-game-list')")) === "blade", "Library blade was not saved");
+    expect((await page.eval(row)) === "Game listLibrary blade", `row reads ${await page.eval(row)}`);
+    await page.open(base, "#home");
+    home = await page.eval(homeGroups);
+    expect(sections(home) === "Recent games | More", `headings: ${sections(home)}`);
+    expect(home[0].rows.length === 8, `${home[0].rows.length} recent games`);
+    expect(home[1].rows[0] === `All games${count}`, `first under More: ${home[1].rows[0]}`);
+    // List on Home again: the default, so nothing is kept.
+    await page.open(base, "#system/game-list");
+    await choose("List on Home");
+    expect((await page.eval("localStorage.getItem('macxenos-game-list')")) === null, "the default was kept");
+    await page.open(base, "#home");
+    expect(sections(await page.eval(homeGroups)) === "Recent games | More | All games", "All games did not come back");
   },
 
   async "X sorts All Games alphabetically and remembers it"(page, base) {
@@ -267,10 +339,10 @@ const tests = {
       "document.querySelector('.blade[data-state=open] .legend-stack--right .legend-entry')?.textContent"
     );
     expect(back === "[Ɓåçķ]B", `legend reads ${back}`);
-    const row = await page.eval(
-      "[...document.querySelectorAll('.blade[data-state=open] .menu-row span')].map((e) => e.textContent).find((x) => x.includes('ĝåɱéš'))"
+    const heading = await page.eval(
+      "[...document.querySelectorAll('.blade[data-state=open] .menu-section')].map((e) => e.textContent).find((x) => x.startsWith('[Åļļ'))"
     );
-    expect(row === "[Åļļ ĝåɱéš]", `All games row reads ${row}`);
+    expect(heading === "[Åļļ ĝåɱéš]", `All games heading reads ${heading}`);
     await page.eval("localStorage.removeItem('macxenos-language')");
     await page.open(base, "#home");
     expect((await page.eval(focusedRow)) !== undefined, "page did not come back");
@@ -688,10 +760,10 @@ const tests = {
     await page.eval("new Promise((r) => setTimeout(r, 150))");
     expect((await page.eval("document.querySelector('.blade[data-state=open] .menu-detail:not([hidden]) [role=radio][aria-checked=true]')?.textContent")) === "Enabled",
       "Enabled isn't chosen");
-    // A disc of two, read from its file.
+    // A disc of two, read from its file: Red Dead, under All games.
     await page.key("b");
-    await page.open(base, "#home/recent-3");
-    await page.eval("new Promise((r) => setTimeout(r, 300))");
+    await page.open(base, "#home");
+    await focusRow(page, "Red Dead Redemption");
     expect((await page.eval(pane)).includes("Disc1 of 2"), `Red Dead: ${await page.eval(pane)}`);
     expect((await page.eval(pane)).includes("RegionNTSC-U"), `Red Dead region: ${await page.eval(pane)}`);
     expect(!(await page.eval(pane)).includes("Choose to play"), "the pane still says how to play");
@@ -700,9 +772,9 @@ const tests = {
     expect((await page.eval(pane)).includes("RegionNTSC-U/PAL"), `Viva Piñata region: ${await page.eval(pane)}`);
   },
 
-  async "A recent game shows its title update, and opens Manage Content on its own content"(page, base) {
-    await page.open(base, "#home/recent-5");
-    await page.eval("new Promise((r) => setTimeout(r, 300))");
+  async "A game shows its title update, and opens Manage Content on its own content"(page, base) {
+    await page.open(base, "#home");
+    await focusRow(page, "Halo 3");
     const pane = "document.querySelector('.blade[data-state=open] .menu-detail:not([hidden])')?.textContent ?? ''";
     const text = await page.eval(pane);
     expect(text.includes("Version2.0.80.0 (title update 2.0.3.0)"), `Halo 3's version: ${text}`);

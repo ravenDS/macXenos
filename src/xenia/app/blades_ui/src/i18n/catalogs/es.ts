@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Abajo en el centro",
   "pref.notifications.bottom.short": "Abajo",
   "pref.notifications.bottom-right": "Abajo a la derecha",
+  "pref.gameList": "Lista de juegos",
+  "pref.gameList.home": "Lista en Inicio",
+  "pref.gameList.blade": "Pestaña de biblioteca",
   "pref.language": "Idioma del panel",
   "pref.language.system": "Igual que mi Mac",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Reintentar",
   "dashboard.pause": "Pausar juegos",
   "dashboard.pause.detail": "Congela el juego mientras este panel está abierto, para que no pase nada hasta que vuelvas. Los juegos también reciben el aviso propio de la consola, que la mayoría usa para pausarse.",
+  "dashboard.gameList.detail": "Lista en Inicio muestra todos los juegos al final de Inicio, con tus tres más recientes más arriba. Pestaña de biblioteca los pone en una pestaña propia, que se abre desde Todos los juegos, como en Xbox 360, y muestra tus ocho más recientes en Inicio.",
   "dashboard.notifications": "Notificaciones",
   "dashboard.notifications.detail": "Dónde aparece “Ajuste guardado”. Xbox 360 lo mostraba abajo en el centro.",
   "dashboard.language.detail": "El idioma de estas pestañas. Los juegos usan el idioma de la consola, en Idioma y región.",

@@ -65,6 +65,9 @@ export default {
   "pref.notifications.bottom": "Inferior central",
   "pref.notifications.bottom.short": "Inferior",
   "pref.notifications.bottom-right": "Inferior direita",
+  "pref.gameList": "Lista de jogos",
+  "pref.gameList.home": "Lista no Início",
+  "pref.gameList.blade": "Aba da biblioteca",
   "pref.language": "Idioma do painel",
   "pref.language.system": "Igual ao meu Mac",
 
@@ -247,6 +250,7 @@ export default {
   "dashboard.sound.retry": "Tentar de novo",
   "dashboard.pause": "Pausar jogos",
   "dashboard.pause.detail": "Congela o jogo enquanto este painel está aberto, para que nada aconteça nele até você voltar. Os jogos também recebem o aviso do próprio console, que a maioria usa para se pausar.",
+  "dashboard.gameList.detail": "Lista no Início mostra todos os jogos no fim do Início, com seus três mais recentes mais acima. Aba da biblioteca coloca os jogos em uma aba própria, aberta em Todos os jogos, como no Xbox 360, e mostra seus oito mais recentes no Início.",
   "dashboard.notifications": "Notificações",
   "dashboard.notifications.detail": "Onde “Preferência salva” aparece. O Xbox 360 a mostrava embaixo, no centro.",
   "dashboard.language.detail": "O idioma destas abas. Os jogos usam o idioma do console, em Idioma e região.",

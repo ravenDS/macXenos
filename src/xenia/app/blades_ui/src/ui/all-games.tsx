@@ -49,7 +49,8 @@ function remember(key: string, value: string) {
   }
 }
 
-const titleOf = (game: RecentTitle) => {
+/** A game's name, and its disc when it is one of several. */
+export const titleOf = (game: RecentTitle) => {
   const name = game.name || game.path.split("/").pop() || game.path;
   return game.disc ? t("allGames.disc", { name, disc: game.disc }) : name;
 };

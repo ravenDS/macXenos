@@ -21,10 +21,15 @@ hash picks the blade and, optionally, the row: `#controller/hotkeys`.
 
 ## All Games and game folders
 
-Home's All games opens a sub-blade (`src/ui/all-games.tsx`) that slides out
-over the dashboard, as the 360's game library did: every game in the user's
-game folders plus every game played here, with icons, achievements and
-gamerscore from the signed-in profile. X steps through four orders: most
+Home lists every game in the user's game folders plus every game played
+here, A to Z, under an All games heading at its end, each a row like a recent
+game's (A plays it, X opens its options), with the three most recent above.
+With System > Game list on Library blade, Home shows eight recent games
+instead, and its All games row opens a sub-blade (`src/ui/all-games.tsx`)
+that slides out over the dashboard, as the 360's game library did: the same
+games, with icons, achievements and gamerscore from the signed-in profile.
+The choice is kept in the page's local storage (`src/ui/preferences.ts`).
+In the sub-blade, X steps through four orders: most
 recently played, alphabetical, then each backwards (least recently played,
 reverse alphabetical). Y switches between the list and a grid of cards (the
 icon, the name under it, then achievements and gamerscore), where ← → ↑ ↓
@@ -57,7 +62,7 @@ is what the app ships):
 |---|---|
 | `npm run build` | Type-checks and builds `dist/`. |
 | `npm run check` | Fails if `src/mock-cvars.json` no longer matches the emulator's `DEFINE_*` settings (fix: `npm run gen:cvars`), if the page doesn't type-check, if the dashboard's text fails its checks (see Languages), if `dist/` isn't what the sources build to, or if the app's menu and dialog text (`../localization/`) isn't what the catalogs give (fix for both: `npm run build`). |
-| `npm test` | Unit tests (`tests/*.test.mjs`), then smoke tests (`tests/smoke.mjs`): every blade opens, B and Y on the blades, the stacked legend, All Games (open, move, the four sort orders, the card view, back), Game Folders (add, two-press remove), the Game folders pane, the Dashboard sounds pane, Russian on every blade, and every language. |
+| `npm test` | Unit tests (`tests/*.test.mjs`), then smoke tests (`tests/smoke.mjs`): every blade opens, B and Y on the blades, the stacked legend, Home's list of every game and System > Game list, All Games (open, move, the four sort orders, the card view, back), Game Folders (add, two-press remove), the Game folders pane, the Dashboard sounds pane, Russian on every blade, and every language. |
 | `npm run layout -- <dir>` | Every pane in every language: text that is cut off or wraps where it shouldn't, against English's own, and a screenshot of each blade per language in `<dir>`. |
 | `npm run screens -- record <dir>` then `compare <dir>` | Screenshots of a fixed set of states, byte for byte, for changes meant to look the same (a stylesheet refactor). Differing ones are written beside the originals. |
 
@@ -186,7 +191,8 @@ sees no controller input. Closing lowers it again.
 
 `src/content/blades.tsx` orders them; each has its own file. Home is the
 dashboard you land on when no game was given at launch (Profiles, if there is
-no profile yet): what is playing, recent games, Open a game, Hide menu.
+no profile yet): what is playing, recent games, Open a game, Hide menu, and
+every game (System > Game list).
 Graphics, Controller, Audio, CPU and Profiles carry the settings most people
 change, in player-facing words. System opens with the Dashboard's own look
 and sound (kept in the page's local storage), then the console's settings.
