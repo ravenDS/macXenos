@@ -142,6 +142,36 @@ TEST_CASE("Mipped eligibility inherits every strict condition", "[mipplan]") {
   CHECK_FALSE(IsStrictRgba8Eligible(f, false, 256, 256, 256));
 }
 
+TEST_CASE("A chain with no base address is the mips-only class", "[mipplan]") {
+  // The shared layout raises the minimum level of a fetch with no base
+  // address to 1 (GetSubresourcesFromFetchConstant), so its chain loads from
+  // the mip pointer alone, as for a shifted level set (4D5307E6's streamed
+  // textures while their top level is not loaded).
+  auto f = MippedFetch();
+  f.base_address = 0;
+  CHECK(IsStrictRgba8MipRouteEligible(f, false, 256, 256, 256));
+  auto shifted = f;
+  shifted.mip_min_level = 1;
+  CHECK(IsStrictRgba8MipRouteEligible(shifted, false, 256, 256, 256));
+  // With no chain either there is nothing to load.
+  auto no_mip_addr = f;
+  no_mip_addr.mip_address = 0;
+  CHECK_FALSE(IsStrictRgba8MipRouteEligible(no_mip_addr, false, 256, 256, 256));
+  // The general route takes the same shape (a cube map here; the strict class
+  // is 2D only).
+  auto cube = f;
+  cube.dimension = xenos::DataDimension::kCube;
+  cube.size_2d.stack_depth = 5;
+  CHECK(IsSharedRouteMipEligible(cube, false, 256, 256, 256));
+  // The single-mip classes still refuse a zero base.
+  auto flat = f;
+  flat.mip_max_level = 0;
+  CHECK_FALSE(IsStrictRgba8Eligible(flat, false, 256, 256, 256));
+  CHECK_FALSE(IsStrictRgba8MipRouteEligible(flat, false, 256, 256, 256));
+  CHECK_FALSE(IsSharedRouteEligible(flat, false, 256, 256, 256));
+  CHECK_FALSE(IsSharedRouteMipEligible(flat, false, 256, 256, 256));
+}
+
 // ---------------------------------------------------------------------------
 // Exact consumed ranges, including packed origins
 // ---------------------------------------------------------------------------

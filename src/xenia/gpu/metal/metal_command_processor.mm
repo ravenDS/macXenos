@@ -1152,7 +1152,11 @@ metal::FetchGuestRanges ComputeFetchGuestRangesUncached(const xenos::xe_gpu_text
       f.packed_mips != 0, /*has_base=*/true, f.mip_max_level);
   uint32_t base_addr = f.base_address << 12;
   r.base_begin = base_addr;
-  r.base_end = clamp_end(base_addr, lay.base.level_data_extent_bytes);
+  // No base address: the fetch reads its mip chain alone (the mips-only
+  // class), so it has no base range, rather than one at physical 0.
+  r.base_end = base_addr
+                   ? clamp_end(base_addr, lay.base.level_data_extent_bytes)
+                   : base_addr;
   // The mip chain's page as the upload sees it: absent when normalization
   // drops it (a raw mip_max_level with no mip page used to yield a range at
   // physical 0), and the base page when level 0 is the packed tail.
@@ -11540,7 +11544,9 @@ bool MetalCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
       for (const auto& binding : shader->GetTextureBindingsAfterTranslation()) {
         auto f = regs.GetTextureFetch(binding.fetch_constant);
         uint32_t fbase = f.base_address << 12;
-        if (!fbase) continue;
+        // A fetch with no base address still reads its mip chain if it has
+        // one (the mips-only class, which the shared route serves).
+        if (!fbase && !(f.mip_address && f.mip_max_level)) continue;
         // DEAD SIGN BINDING: the translator declares an unsigned and a signed
         // binding per fetch and samples each component through the one its
         // sign selects, so a binding whose signedness no component uses is

@@ -39,9 +39,12 @@ namespace metal {
 // Every condition is deliberate; do NOT weaken to increase engagement.
 // width/height/pitch_texels are the derived values the texture cache uses
 // (pitch defaulted to align32(width) when the fetch pitch is zero).
+// mips_only is for the mipped sibling only: the level-0 shape of a fetch
+// that has no base address and reads its mip chain alone.
 inline bool IsStrictRgba8Eligible(const xenos::xe_gpu_texture_fetch_t& fetch,
                                   bool is_signed, uint32_t width,
-                                  uint32_t height, uint32_t pitch_texels) {
+                                  uint32_t height, uint32_t pitch_texels,
+                                  bool mips_only = false) {
   // k_8_8_8_8 and its byte-identical alias k_8_8_8_8_AS_16_16_16_16 (fmt 50:
   // same bytes, same decode — the legacy FormatPlan maps both to one plan,
   // and JC2's temporal composite fetches its history buffer with the alias).
@@ -85,7 +88,8 @@ inline bool IsStrictRgba8Eligible(const xenos::xe_gpu_texture_fetch_t& fetch,
   if (fetch.mip_min_level != 0 || fetch.mip_max_level != 0) {
     return false;
   }
-  if (!fetch.base_address || !width || !height || !pitch_texels) {
+  if ((!fetch.base_address && !mips_only) || !width || !height ||
+      !pitch_texels) {
     return false;
   }
   return true;
@@ -176,7 +180,9 @@ inline bool IsStrictRgba8MipRouteEligible(
       fetch.mip_min_level > fetch.mip_max_level) {
     return false;
   }
-  if (fetch.mip_min_level != 0 && !SharedRouteMinMipEnabled()) {
+  // No base address is the mips-only class too (see IsSharedRouteMipEligible).
+  const bool no_base = !fetch.base_address;
+  if ((fetch.mip_min_level != 0 || no_base) && !SharedRouteMinMipEnabled()) {
     return false;
   }
   if (!fetch.mip_address || !fetch.pitch) {
@@ -194,7 +200,8 @@ inline bool IsStrictRgba8MipRouteEligible(
   xenos::xe_gpu_texture_fetch_t as_base = fetch;
   as_base.mip_min_level = 0;
   as_base.mip_max_level = 0;
-  return IsStrictRgba8Eligible(as_base, is_signed, width, height, pitch_texels);
+  return IsStrictRgba8Eligible(as_base, is_signed, width, height, pitch_texels,
+                               no_base);
 }
 
 // ---- Trace-record extent ----
@@ -277,9 +284,11 @@ inline bool SharedRoute1DEnabled() {
   return s_enabled;
 }
 
+// mips_only: the level-0 shape of a mipped fetch that has no base address
+// and reads its mip chain alone (see IsSharedRouteMipEligible).
 inline bool IsSharedRouteShapeEligible(
-    const xenos::xe_gpu_texture_fetch_t& fetch, uint32_t width,
-    uint32_t height, uint32_t pitch_texels) {
+    const xenos::xe_gpu_texture_fetch_t& fetch, uint32_t width, uint32_t height,
+    uint32_t pitch_texels, bool mips_only = false) {
   const bool cube = fetch.dimension == xenos::DataDimension::kCube &&
                     SharedRouteCubeEnabled() && width == height;
   const bool volume = fetch.dimension == xenos::DataDimension::k3D &&
@@ -294,17 +303,20 @@ inline bool IsSharedRouteShapeEligible(
       (fetch.stacked && !SharedRouteStackedEnabled())) {
     return false;
   }
-  if (!fetch.base_address || !width || !height || !pitch_texels) {
+  if ((!fetch.base_address && !mips_only) || !width || !height ||
+      !pitch_texels) {
     return false;
   }
   // 1D: the row pitch addresses nothing (one row), so zero is fine.
   return fetch.pitch != 0 || one_d;
 }
 
-// Single-mip class for any table format.
+// Single-mip class for any table format. mips_only is for the mipped
+// sibling only (see IsSharedRouteShapeEligible).
 inline bool IsSharedRouteEligible(const xenos::xe_gpu_texture_fetch_t& fetch,
                                   bool is_signed, uint32_t width,
-                                  uint32_t height, uint32_t pitch_texels) {
+                                  uint32_t height, uint32_t pitch_texels,
+                                  bool mips_only = false) {
   const SharedTextureFormatEntry* entry = FindSharedTextureFormat(fetch.format);
   if (!entry) {
     return false;
@@ -339,7 +351,8 @@ inline bool IsSharedRouteEligible(const xenos::xe_gpu_texture_fetch_t& fetch,
       }
     }
   }
-  return IsSharedRouteShapeEligible(fetch, width, height, pitch_texels);
+  return IsSharedRouteShapeEligible(fetch, width, height, pitch_texels,
+                                    mips_only);
 }
 
 // Mipped sibling: the chain has its own guest pointer and the base rules
@@ -364,7 +377,14 @@ inline bool IsSharedRouteMipEligible(const xenos::xe_gpu_texture_fetch_t& fetch,
       fetch.mip_min_level > fetch.mip_max_level) {
     return false;
   }
-  if (fetch.mip_min_level != 0 && !SharedRouteMinMipEnabled()) {
+  // A fetch with no base address reads its mip chain alone: the shared layout
+  // raises its minimum level to 1 (GetSubresourcesFromFetchConstant), so it
+  // belongs to the class above whose minimum level is above 0, whatever its
+  // raw minimum. 4D5307E6 fetches the first image of an interleaved texture
+  // this way while the texture's top level is not loaded. Refused here, it
+  // fell to the legacy cache, which serves the null texture for a zero base.
+  const bool no_base = !fetch.base_address;
+  if ((fetch.mip_min_level != 0 || no_base) && !SharedRouteMinMipEnabled()) {
     return false;
   }
   if (!fetch.mip_address ||
@@ -374,7 +394,8 @@ inline bool IsSharedRouteMipEligible(const xenos::xe_gpu_texture_fetch_t& fetch,
   xenos::xe_gpu_texture_fetch_t as_base = fetch;
   as_base.mip_min_level = 0;
   as_base.mip_max_level = 0;
-  return IsSharedRouteEligible(as_base, is_signed, width, height, pitch_texels);
+  return IsSharedRouteEligible(as_base, is_signed, width, height, pitch_texels,
+                               no_base);
 }
 
 inline uint32_t ComputeWatchedBaseBytes(uint32_t pitch_blocks_aligned,
