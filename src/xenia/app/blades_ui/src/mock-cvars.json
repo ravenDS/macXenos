@@ -638,6 +638,15 @@
 "description": "Root path for files used to speed up certain parts of the emulator or the game. These files may be persistent, but they can be deleted without major side effects such as progress loss. If empty, the cache folder under the storage root, or, if available, the cache directory preferred for the OS, will be used.",
 "changed": false
 },
+"cache_version_reset": {
+"name": "cache_version_reset",
+"category": "Storage",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "Delete the compiled shader caches (host cache metal/ and shaders/local/) when a different macXenos build wrote them, so an upgrade never runs shaders compiled by older code. They rebuild as games run. Turn off only when switching between builds on purpose (development).",
+"changed": false
+},
 "install_root": {
 "name": "install_root",
 "category": "Storage",
@@ -807,6 +816,15 @@
 "value": true,
 "defaultValue": true,
 "description": "With xma_frame_trim, hand the title as many output blocks per sound as the console does (whole frames): the blocks the trims leave out come back as silence after the sound's last frame, which is not trimmed. Trims also skip contexts whose output ring can't hold two decode passes and ignore a trim field FFmpeg carries over a context clear. Titles count the blocks: Crash: Mind over Mutant held its logos for 100 s waiting for 4 more, The Darkness stayed on a white screen. False trims as 1.1 did.",
+"changed": false
+},
+"xma_frame_trim_sample_accurate": {
+"name": "xma_frame_trim_sample_accurate",
+"category": "APU",
+"type": "bool",
+"value": true,
+"defaultValue": true,
+"description": "With xma_frame_trim, trim to the exact sample count reported in the XMA frame header by carrying sub-subframe remainders (<128 samples) across consecutive frames. Rounding trim_end to whole 128-sample subframes chops up to 64 samples of live audio on looping sounds whose trim_end falls mid-subframe (e.g. OutRun Online Arcade accelerator engine loops with trim_end=64, GitHub issue 25). False restores whole-subframe rounding.",
 "changed": false
 },
 "hw_thread_turns_priority": {
