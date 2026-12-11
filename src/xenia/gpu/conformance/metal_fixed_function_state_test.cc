@@ -270,6 +270,64 @@ TEST_CASE("Metal non-polygons use the front stencil reference",
   CHECK(state.stencil_reference_back == 0x34);
 }
 
+TEST_CASE("Metal depth and stencil tests pass every sample only when ALWAYS",
+          "[l0][metal][depth-stencil-pass]") {
+  reg::RB_DEPTHCONTROL depth = {};
+  CHECK(MetalDepthStencilTestsPassAll(depth));
+
+  depth.z_enable = 1;
+  depth.z_write_enable = 1;
+  depth.zfunc = xenos::CompareFunction::kAlways;
+  CHECK(MetalDepthStencilTestsPassAll(depth));
+  for (xenos::CompareFunction func :
+       {xenos::CompareFunction::kNever, xenos::CompareFunction::kLess,
+        xenos::CompareFunction::kEqual, xenos::CompareFunction::kLessEqual,
+        xenos::CompareFunction::kGreater, xenos::CompareFunction::kNotEqual,
+        xenos::CompareFunction::kGreaterEqual}) {
+    depth.zfunc = func;
+    CHECK_FALSE(MetalDepthStencilTestsPassAll(depth));
+  }
+
+  depth = {};
+  depth.stencil_enable = 1;
+  depth.stencilfunc = xenos::CompareFunction::kAlways;
+  depth.stencilzpass = xenos::StencilOp::kReplace;
+  CHECK(MetalDepthStencilTestsPassAll(depth));
+  depth.stencilfunc = xenos::CompareFunction::kEqual;
+  CHECK_FALSE(MetalDepthStencilTestsPassAll(depth));
+
+  // The back-face function counts once it is enabled.
+  depth.stencilfunc = xenos::CompareFunction::kAlways;
+  depth.backface_enable = 1;
+  depth.stencilfunc_bf = xenos::CompareFunction::kNotEqual;
+  CHECK_FALSE(MetalDepthStencilTestsPassAll(depth));
+  depth.stencilfunc_bf = xenos::CompareFunction::kAlways;
+  CHECK(MetalDepthStencilTestsPassAll(depth));
+  depth.backface_enable = 0;
+  depth.stencilfunc_bf = xenos::CompareFunction::kNever;
+  CHECK(MetalDepthStencilTestsPassAll(depth));
+}
+
+TEST_CASE("Metal fullscreen quads tested against stencil or depth are partial",
+          "[l0][metal][depth-stencil-pass]") {
+  // After its G-buffer pass, 4541094A draws a fullscreen quad over two of the
+  // G-buffer targets, tested for a stencil of 1 (RB_DEPTHCONTROL 0x00700273,
+  // whose z_enable the normalization clears: ALWAYS without a write). Later in
+  // the frame it draws a fullscreen rectangle tested GEQUAL against the depth
+  // (0x00708763).
+  reg::RB_DEPTHCONTROL stencil_tested = {};
+  stencil_tested.value = 0x00700273;
+  stencil_tested.z_enable = 0;
+  CHECK(stencil_tested.stencilfunc == xenos::CompareFunction::kEqual);
+  CHECK_FALSE(MetalDepthStencilTestsPassAll(stencil_tested));
+
+  reg::RB_DEPTHCONTROL depth_tested = {};
+  depth_tested.value = 0x00708763;
+  CHECK(depth_tested.zfunc == xenos::CompareFunction::kGreaterEqual);
+  CHECK(depth_tested.stencilfunc == xenos::CompareFunction::kAlways);
+  CHECK_FALSE(MetalDepthStencilTestsPassAll(depth_tested));
+}
+
 TEST_CASE("Metal color binding recognizes every MRT slot",
           "[l0][metal][mrt]") {
   CHECK_FALSE(HasMetalColorTarget(0));

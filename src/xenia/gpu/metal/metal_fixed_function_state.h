@@ -453,6 +453,27 @@ inline MetalBlendStencilState GetMetalBlendStencilState(
           stencil_reference_back};
 }
 
+// Whether the depth and stencil tests pass every sample a draw covers. A
+// sample that fails either test keeps its old colour, so a draw tested against
+// the depth or stencil already in the target writes only part of what it
+// covers. The back-face stencil function counts whenever it is enabled, even
+// for primitives that have no back faces.
+inline bool MetalDepthStencilTestsPassAll(
+    reg::RB_DEPTHCONTROL normalized_depth_control) {
+  if (normalized_depth_control.z_enable &&
+      normalized_depth_control.zfunc != xenos::CompareFunction::kAlways) {
+    return false;
+  }
+  if (!normalized_depth_control.stencil_enable) {
+    return true;
+  }
+  return normalized_depth_control.stencilfunc ==
+             xenos::CompareFunction::kAlways &&
+         (!normalized_depth_control.backface_enable ||
+          normalized_depth_control.stencilfunc_bf ==
+              xenos::CompareFunction::kAlways);
+}
+
 // Intersects the shared guest-normalized scissor with the active Metal render
 // extent. Widened end arithmetic is required because a malformed or extreme
 // guest rectangle must collapse/clip, never wrap and expose unrelated pixels.

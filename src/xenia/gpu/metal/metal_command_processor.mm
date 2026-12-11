@@ -8227,9 +8227,16 @@ uint32_t MetalCommandProcessor::ComputeDrawOverwrite(
                             XE_GPU_REG_RB_STENCILREFMASK_BF)))) {
     slots |= 1u;
   }
-  for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets &&
-                      edram_mode == xenos::EdramMode::kColorDepth;
-       ++i) {
+  // A colour sample is written only where the depth and stencil tests pass.
+  // After its G-buffer pass, 4541094A draws a fullscreen quad over two of the
+  // G-buffer targets, tested for a stencil of 1. In the traced frame no pixel
+  // has it, so the quad writes nothing, and opening the targets without a load
+  // left all of their G-buffer content undefined.
+  const bool colors_written_everywhere =
+      edram_mode == xenos::EdramMode::kColorDepth &&
+      MetalDepthStencilTestsPassAll(depth);
+  for (uint32_t i = 0;
+       i < xenos::kMaxColorRenderTargets && colors_written_everywhere; ++i) {
     if (((normalized_color_mask >> (i * 4)) & 0xFu) != 0xFu || !pixel_shader ||
         !pixel_shader->writes_color_target(i)) {
       continue;
