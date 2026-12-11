@@ -1,0 +1,8 @@
+# macXenos built-in per-title config: 454109AB.
+# Its vertex shaders export to memory with a render target bound
+# (MetalMemexportUnrouted class=rasterizing-vertex). With that export class
+# off (the Metal default), its textures come out in wrong colours, with
+# saturated green patches and speckled noise. Routed, most of that corruption
+# is gone (M1 Pro, macXenos 1.2 at 1x; macXenos issue 45).
+[GPU]
+metal_memexport_raster = true
