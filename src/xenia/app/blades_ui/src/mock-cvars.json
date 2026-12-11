@@ -1232,6 +1232,15 @@
 "description": "Display gamma to use with kernel_display_gamma_type 3.",
 "changed": false
 },
+"kernel_vd_global_device_preset": {
+"name": "kernel_vd_global_device_preset",
+"category": "Kernel",
+"type": "bool",
+"value": false,
+"defaultValue": false,
+"description": "Start VdGlobalDevice pointing at a zeroed block instead of null, as macXenos did before 1.2. A per-title setting: with null (the console's value) Forza Motorsport 4 adds a full-screen resolve every frame that costs about a third of its frame rate here.",
+"changed": false
+},
 "log_string_format_kernel_calls": {
 "name": "log_string_format_kernel_calls",
 "category": "Logging",
